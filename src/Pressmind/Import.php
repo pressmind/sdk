@@ -21,6 +21,7 @@ use Pressmind\Import\Port;
 use Pressmind\Import\Season;
 use Pressmind\Import\StartingPointOptions;
 use Pressmind\Import\WriteLock;
+use Pressmind\Import\WriteLockUnavailableException;
 use Pressmind\ORM\Object\ImportHash;
 use Pressmind\ORM\Object\Import\Queue;
 use Pressmind\Import\TouristicData;
@@ -544,6 +545,8 @@ class Import
         foreach ($media_object_ids as $media_object_id) {
             try {
                 $this->importMediaObject($media_object_id, $import_linked_objects, $force);
+            } catch (WriteLockUnavailableException $e) {
+                throw $e;
             } catch (\Throwable $e) {
                 $this->_errors[] = '[FatalImportError] MediaObject ' . $media_object_id . ': ' . $e->getMessage();
                 $this->_log[] = Writer::write(
@@ -575,7 +578,7 @@ class Import
     /**
      * Process all pending queue entries.
      * Each entry is processed individually with try-catch-finally to ensure
-     * the queue entry is always removed, even if the import fails.
+     * the queue entry is removed after processing, except when another writer is busy.
      *
      * @return array Array of processed media object IDs
      * @throws Exception
@@ -592,9 +595,11 @@ class Import
             return [];
         }
 
+        $processed_ids = [];
         foreach ($entries as $entry) {
             $id = $entry['id_media_object'];
             $action = $entry['action'];
+            $retry = false;
 
             $this->_log[] = Writer::write($this->_getElapsedTimeAndHeap() . ' Processing media object ' . $id . ' with action: ' . $action, Writer::OUTPUT_BOTH, 'import', Writer::TYPE_INFO);
 
@@ -618,6 +623,9 @@ class Import
                         $this->importMediaObject($id);
                         break;
                 }
+            } catch (WriteLockUnavailableException $e) {
+                $retry = true;
+                $this->_log[] = Writer::write('Import busy for ' . $id . '; keeping the queue entry for retry.', Writer::OUTPUT_BOTH, 'import', Writer::TYPE_INFO);
             } catch (SchemaMigratedException $e) {
                 Queue::remove($id);
                 throw $e;
@@ -625,14 +633,20 @@ class Import
                 $this->_log[] = Writer::write($this->_getElapsedTimeAndHeap() . ' Import failed for ' . $id . ': ' . $e->getMessage(), Writer::OUTPUT_BOTH, 'import', Writer::TYPE_ERROR);
                 $this->_errors[] = '[Import] Import failed for ' . $id . ': ' . $e->getMessage();
             } finally {
-                Queue::remove($id);
+                if (!$retry) {
+                    Queue::remove($id);
+                }
             }
 
+            if ($retry) {
+                continue;
+            }
             $this->_imported_ids[] = $id;
+            $processed_ids[] = $id;
         }
 
         $this->_log[] = Writer::write($this->_getElapsedTimeAndHeap() . ' Queue processing done.', Writer::OUTPUT_BOTH, 'import', Writer::TYPE_INFO);
-        return $ids;
+        return $processed_ids;
     }
 
     /**

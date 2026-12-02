@@ -287,6 +287,36 @@ class MediaObjectPrettyUrlTest extends AbstractTestCase
         $this->assertNull($routes[0]['warning']);
     }
 
+    #[\PHPUnit\Framework\Attributes\DataProvider('routesVisibleDuringReimport')]
+    public function testCountUpDuringReimport(array $owners, string $expected): void
+    {
+        $config = Registry::getInstance()->get('config');
+        $config['data']['media_types_pretty_url'][1]['strategy'] = 'count-up';
+        Registry::getInstance()->add('config', $config);
+
+        $db = $this->createMock(\Pressmind\DB\Adapter\AdapterInterface::class);
+        $db->method('fetchAll')->willReturnCallback(static function ($query, $params) use ($owners) {
+            return array_map(static fn ($id) => (object) ['id_media_object' => $id], $owners[$params[0]] ?? []);
+        });
+        Registry::getInstance()->add('db', $db);
+
+        $mo = $this->createMediaObject();
+        $mo->setId(100);
+        $mo->id_object_type = 1;
+        $mo->name = 'Hammamet';
+        $this->assertSame($expected, $mo->buildPrettyUrls('de')[0]);
+    }
+
+    public static function routesVisibleDuringReimport(): array
+    {
+        return [
+            'own route in transaction snapshot' => [['/hammamet' => ['100']], '/hammamet'],
+            'another owner of the base route' => [['/hammamet' => [100, 200]], '/hammamet-001'],
+            'own numbered route' => [['/hammamet' => [200], '/hammamet-001' => [100]], '/hammamet-001'],
+            'both routes taken' => [['/hammamet' => [200], '/hammamet-001' => [300]], '/hammamet-002'],
+        ];
+    }
+
     public function testBuildPrettyUrlRouteDataChannelStrategyKeepsChannelUrlAndNullMeta(): void
     {
         $config = Registry::getInstance()->get('config');

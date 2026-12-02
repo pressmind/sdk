@@ -1600,14 +1600,15 @@ class MediaObject extends AbstractObject
         $url = implode($settings['separator'], $url_array);
         $final_url = $settings['prefix'] . trim(preg_replace('/\W+/', '-', $url), '-') . $settings['suffix'];
         if($settings['strategy'] == 'unique' || $settings['strategy'] == 'count-up') {
-            if($this->_doesRouteExist($final_url)) {
+            $ignore_owner = $settings['strategy'] === 'count-up' ? $this->getId() : null;
+            if($this->_doesRouteExist($final_url, $ignore_owner)) {
                 if($settings['strategy'] == 'unique') {
                     throw new Exception('Route with url ' . $final_url . ' already exists and route-building strategy is set to unique in config. Please check your configuration file.');
                 }
                 if($settings['strategy'] == 'count-up') {
                     for ($i = 1; $i < 1000; $i++) {
                         $check_url = $settings['prefix'] . trim(preg_replace('/\W+/', '-', $url), '-') . '-' . str_pad($i, 3, '0', STR_PAD_LEFT) . $settings['suffix'];
-                        if ($this->_doesRouteExist($check_url) == false) {
+                        if ($this->_doesRouteExist($check_url, $ignore_owner) == false) {
                             $final_url = $check_url;
                             break;
                         }
@@ -1629,10 +1630,13 @@ class MediaObject extends AbstractObject
      * @return bool
      * @throws Exception
      */
-    private function _doesRouteExist($route) {
+    private function _doesRouteExist($route, $ignore_owner = null) {
         $existing_routes = Route::listAll(['route' => $route]);
-        if(count($existing_routes) > 0) {
-            return true;
+        foreach ($existing_routes as $existing_route) {
+            // A linked import can still see its own previous route in the outer transaction's snapshot.
+            if ($ignore_owner === null || (string) ($existing_route->id_media_object ?? '') !== (string) $ignore_owner) {
+                return true;
+            }
         }
         return false;
     }

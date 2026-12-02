@@ -871,6 +871,13 @@ class Import
             $this->_start_time = microtime(true);
             try {
             $this->_db->beginTransaction();
+            // Serialize writers for this object before InnoDB takes the import's read snapshot.
+            // Keep the last successful hash until the import has completed.
+            $this->_db->execute(
+                'INSERT INTO ' . (new ImportHash())->getDbTableName() . ' (id, scope, hash, updated_at) VALUES (?, ?, ?, NOW()) '
+                . 'ON DUPLICATE KEY UPDATE id = id',
+                [(string) $id_media_object, 'media_object', '']
+            );
             $current_object = new ORM\Object\MediaObject($id_media_object, false, true);
             $disable_touristic_data_import = (isset($config['data']['touristic']['disable_touristic_data_import']) && in_array($response[0]->id_media_objects_data_type, $config['data']['touristic']['disable_touristic_data_import']));
             if (false == $disable_touristic_data_import) {

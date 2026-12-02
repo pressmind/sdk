@@ -20,6 +20,7 @@ use Pressmind\Import\MyContent;
 use Pressmind\Import\Port;
 use Pressmind\Import\Season;
 use Pressmind\Import\StartingPointOptions;
+use Pressmind\Import\WriteLock;
 use Pressmind\ORM\Object\ImportHash;
 use Pressmind\ORM\Object\Import\Queue;
 use Pressmind\Import\TouristicData;
@@ -648,6 +649,13 @@ class Import
      */
     public function importTouristicDataOnly($id_media_object)
     {
+        return WriteLock::run($this->_db, $this->_config['database']['dbname'] ?? '', function () use ($id_media_object) {
+            return $this->_importTouristicDataOnly($id_media_object);
+        }, (int)($this->_config['data']['import']['write_lock_timeout'] ?? 10));
+    }
+
+    protected function _importTouristicDataOnly($id_media_object)
+    {
         $id_media_object = intval($id_media_object);
         $config = $this->_config;
         $this->_start_time = microtime(true);
@@ -753,6 +761,13 @@ class Import
      * @throws Exception
      */
     public function importMediaObject($id_media_object, $import_linked_objects = true, $force = false)
+    {
+        return WriteLock::run($this->_db, $this->_config['database']['dbname'] ?? '', function () use ($id_media_object, $import_linked_objects, $force) {
+            return $this->_importMediaObject($id_media_object, $import_linked_objects, $force);
+        }, (int)($this->_config['data']['import']['write_lock_timeout'] ?? 10));
+    }
+
+    protected function _importMediaObject($id_media_object, $import_linked_objects = true, $force = false)
     {
         global $_RUNTIME_IMPORTED_IDS;
         $id_media_object = intval($id_media_object);

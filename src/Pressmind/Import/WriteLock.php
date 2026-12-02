@@ -30,7 +30,7 @@ class WriteLock
         }
         $lock = $db->fetchRow('SELECT GET_LOCK(?, ?) AS locked', [$name, max(0, $timeout)]);
         if ((int)($lock->locked ?? 0) !== 1) {
-            throw new \RuntimeException('Another import is writing to this database; retry the import later.');
+            throw new WriteLockUnavailableException('Another import is writing to this database; retry the import later.');
         }
         self::$held[$connection] = $name;
         $error = null;

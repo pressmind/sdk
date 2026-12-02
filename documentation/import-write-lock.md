@@ -19,6 +19,9 @@ The default wait for another writer is 10 seconds. Configure
 an exception before the import runs; retry that import later. Concurrent writers
 to the same database may therefore take longer or need a retry. The lock is also
 released on failure, after rolling back any remaining import transaction.
+Queued media-object and touristic updates retain their queue entry on lock timeout.
+Bulk import callers receive `WriteLockUnavailableException` and can retry later;
+unprocessed IDs are not reported as imported.
 
 The change prevents new races; it does not repair existing duplicate data.
 Back up affected data, perform a targeted forced import, and invalidate only the

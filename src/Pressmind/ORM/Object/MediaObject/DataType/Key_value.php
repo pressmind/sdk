@@ -192,6 +192,8 @@ class Key_value extends AbstractObject
                         $html .= $col['value_integer'];
                     }elseif($col['datatype'] == 'float'){
                         $html .= $col['value_float'];
+                    }elseif($col['datatype'] == 'date'){
+                        $html .= htmlspecialchars($col['value_string'] ?? '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
                     }elseif($col['datatype'] == 'datetime'){
                         $html .= $col['value_datetime'];
                     }

@@ -36,6 +36,9 @@ class ObjectIntegrityCheck
         $type_mapper = new Mysql();
         $pm_columns = ['id', 'id_media_object', 'language'];
         foreach ($objectDefinition->fields as $field) {
+            if (ObjectTypeScaffolder::departureFieldDefinition($field) !== null) {
+                continue;
+            }
             if(isset($field->sections)) {
                 foreach ($field->sections as $section) {
                     $section_name = $section->name;

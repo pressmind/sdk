@@ -6,9 +6,77 @@ use Exception;
 use Pressmind\ORM\Object\AbstractObject;
 use Pressmind\ORM\Object\MediaObject\DataType\Picture;
 use Pressmind\Registry;
+use Pressmind\ORM\Object\MediaObject\DynamicSection;
 
 class AbstractMediaType extends AbstractObject
 {
+    private ?string $departureDate = null;
+
+    public static function normalizeDepartureDate($date): string
+    {
+        if ($date instanceof \DateTimeInterface) {
+            $date = $date->format('Y-m-d');
+        }
+        if (!is_string($date) || !preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $date, $parts)
+            || !checkdate((int)$parts[2], (int)$parts[3], (int)$parts[1])) {
+            throw new \InvalidArgumentException('Expected a valid departure date in YYYY-MM-DD format.');
+        }
+        return $date;
+    }
+
+    /** Return a dated view without modifying the shared language object. */
+    public function withDepartureDate($date): self
+    {
+        $view = clone $this;
+        $view->departureDate = self::normalizeDepartureDate($date);
+        return $view;
+    }
+
+    /**
+     * All periods, or the matching row for a departure (including both boundary days).
+     * After the final closed period its row carries possibly_outdated=true.
+     * A gap, even after a past season, returns an empty list.
+     */
+    public function getDynamicSection(string $field, $departureDate = null): array
+    {
+        $definition = $this->_definitions['properties'][$field] ?? null;
+        $varName = $definition['dynamic_var_name'] ?? null;
+        if ($varName === null) {
+            if ($definition !== null || !str_ends_with($field, '_dynamic')) {
+                return [];
+            }
+            // Existing generated classes can look up new fields before regeneration.
+            $varName = substr($field, 0, -strlen('_dynamic'));
+        }
+        $date = $departureDate === null ? null : self::normalizeDepartureDate($departureDate);
+        if (empty($this->id_media_object) || empty($this->language)) {
+            return [];
+        }
+        $rows = DynamicSection::getRows($this->id_media_object, $this->language, $varName, $definition === null);
+        if ($date === null) {
+            return $rows;
+        }
+        $last = null;
+        foreach ($rows as $row) {
+            $from = $row['valid_from_departure'];
+            $to = $row['valid_to_departure'];
+            if ($from !== null && $date < $from) {
+                // A later season exists, so an earlier row cannot be an expired fallback.
+                return [];
+            }
+            if ($to === null || $date <= $to) {
+                $row['possibly_outdated'] = false;
+                return [$row];
+            }
+            $last = $row;
+        }
+        if ($last === null) {
+            return [];
+        }
+        $last['possibly_outdated'] = true;
+        return [$last];
+    }
+
     /** Cache of existing table columns per table name (avoid repeated DESCRIBE) */
     private static array $_tableColumnsCache = [];
     /**
@@ -34,6 +102,10 @@ class AbstractMediaType extends AbstractObject
      */
     public function __set($name, $value)
     {
+        if (isset($this->_definitions['properties'][$name]['dynamic_var_name'])) {
+            // Ignore serialized/cache values: the projection belongs to the selected date.
+            return;
+        }
         if (isset($this->_definitions['properties'][$name])) {
             // Known property - let parent handle it
             parent::__set($name, $value);
@@ -41,6 +113,14 @@ class AbstractMediaType extends AbstractObject
             // Unknown property - store dynamically for schema migration
             $this->_dynamic_properties[$name] = $value;
         }
+    }
+
+    private function isDepartureProperty(string $name): bool
+    {
+        $definition = $this->_definitions['properties'][$name] ?? null;
+        return isset($definition['dynamic_var_name'])
+            || ($this->departureDate !== null && $definition === null
+                && !array_key_exists($name, $this->_dynamic_properties) && str_ends_with($name, '_dynamic'));
     }
 
     /**
@@ -52,10 +132,18 @@ class AbstractMediaType extends AbstractObject
      */
     public function __get($name)
     {
+        if ($this->isDepartureProperty($name)) {
+            if ($this->departureDate === null) {
+                return null;
+            }
+            $rows = $this->getDynamicSection($name, $this->departureDate);
+            return $rows[0]['value'] ?? null;
+        }
         if (isset($this->_definitions['properties'][$name])) {
             $property = $this->_definitions['properties'][$name];
             if ($property['type'] === 'relation' && in_array(ltrim($property['relation']['class'], '\\'), [
                 \Pressmind\ORM\Object\MediaObject\DataType\Icon::class,
+                \Pressmind\ORM\Object\MediaObject\DataType\Key_value::class,
                 \Pressmind\ORM\Object\MediaObject\DataType\Repeated_form::class,
             ], true) && !empty($this->language)) {
                 $this->_definitions['properties'][$name]['relation']['filters']['language'] = $this->language;
@@ -64,6 +152,14 @@ class AbstractMediaType extends AbstractObject
             return parent::__get($name);
         }
         return $this->_dynamic_properties[$name] ?? null;
+    }
+
+    public function __isset($name)
+    {
+        if ($this->isDepartureProperty($name)) {
+            return $this->__get($name) !== null;
+        }
+        return parent::__isset($name);
     }
 
     /**

@@ -748,7 +748,7 @@ abstract class AbstractObject
                 } else {
                     $this->$property_name = null;
                 }
-            } else {
+            } elseif (!isset($property['dynamic_var_name'])) {
                 $this->$property_name = $data->$property_name;
             }
         }

@@ -200,7 +200,10 @@ class SchemaMigrator
 
         try {
             $mediaType = Factory::createById($objectTypeId);
-            $existingProperties = array_keys($mediaType->getPropertyDefinitions());
+            $existingProperties = array_keys(array_filter(
+                $mediaType->getPropertyDefinitions(),
+                static fn(array $definition): bool => !isset($definition['dynamic_var_name'])
+            ));
         } catch (\Throwable $e) {
             Writer::write(
                 'SchemaMigrator: Could not load MediaType class for ObjectType ' . $objectTypeId . ': ' . $e->getMessage(),
@@ -236,6 +239,9 @@ class SchemaMigrator
     {
         $fields = [];
         foreach ($importData as $dataField) {
+            if (\Pressmind\ORM\Object\MediaObject\DynamicSection::isDepartureRow($dataField)) {
+                continue; // These rows belong to the shared table, not a physical objectdata column.
+            }
             if (!isset($dataField->sections) || !is_array($dataField->sections)) {
                 continue;
             }
@@ -493,6 +499,11 @@ class SchemaMigrator
         unset($fields[0], $fields[1], $fields[2]);
 
         foreach ($fields as $fieldDefinition) {
+            $departure = ObjectTypeScaffolder::departureFieldDefinition($fieldDefinition);
+            if ($departure !== null) {
+                $definitionFields[$departure[0]] = $departure;
+                continue;
+            }
             if (isset($fieldDefinition->sections) && is_array($fieldDefinition->sections)) {
                 foreach ($fieldDefinition->sections as $section) {
                     $sectionName = $section->name;

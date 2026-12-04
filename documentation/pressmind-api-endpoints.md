@@ -6,7 +6,7 @@ This documentation describes all external Pressmind Webcore API endpoints used b
 
 | Property | Value                                                |
 |----------|------------------------------------------------------|
-| **Base URL** | `https://webcore.pressmind.io/v2-35/rest/`           |
+| **Base URL** | `https://webcore.pressmind.io/v2-36/rest/`           |
 | **URL Format** | `{base_url}{api_key}/{controller}/{action}?{params}` |
 | **Authentication** | HTTP Basic Auth with `api_user` and `api_password`   |
 | **Content-Type** | `application/json; charset=utf-8`                    |
@@ -15,7 +15,7 @@ This documentation describes all external Pressmind Webcore API endpoints used b
 ### Example URL
 
 ```
-https://webcore.pressmind.io/v2-35/rest/abc123xyz/Text/getById?ids[]=123456&cache=0
+https://webcore.pressmind.io/v2-36/rest/abc123xyz/Text/getById?ids[]=123456&withDynamicData=1&cache=0
 ```
 
 ## Configuration
@@ -48,7 +48,7 @@ Retrieves ObjectType schema definitions by ID(s).
 
 ```bash
 curl -X GET \
-  "https://webcore.pressmind.io/v2-35/rest/{API_KEY}/ObjectType/getById?ids[]=169&cache=0" \
+  "https://webcore.pressmind.io/v2-36/rest/{API_KEY}/ObjectType/getById?ids[]=169&cache=0" \
   -H "Content-Type: application/json; charset=utf-8" \
   -u "{API_USER}:{API_PASSWORD}"
 ```
@@ -67,7 +67,7 @@ Searches for Media Objects by various criteria.
 
 ```bash
 curl -X GET \
-  "https://webcore.pressmind.io/v2-35/rest/{API_KEY}/Text/search?id_object_type=169&cache=0" \
+  "https://webcore.pressmind.io/v2-36/rest/{API_KEY}/Text/search?id_object_type=169&cache=0" \
   -H "Content-Type: application/json; charset=utf-8" \
   -u "{API_USER}:{API_PASSWORD}"
 ```
@@ -89,13 +89,14 @@ Retrieves detailed Media Object data by ID(s).
 
 ```bash
 curl -X GET \
-  "https://webcore.pressmind.io/v2-35/rest/{API_KEY}/Text/getById?ids[]=123456&cache=0" \
+  "https://webcore.pressmind.io/v2-36/rest/{API_KEY}/Text/getById?ids[]=123456&withDynamicData=1&cache=0" \
   -H "Content-Type: application/json; charset=utf-8" \
   -u "{API_USER}:{API_PASSWORD}"
 ```
 
 **Parameters:**
 - `ids[]` - Array of Media Object IDs
+- `withDynamicData=1` - Include the field values and all departure periods (set by the SDK importer).
 
 Since v2-33, fields whose ObjectType is `icon` return either `null` or this payload:
 
@@ -162,17 +163,48 @@ The schema extension and changed HTML output require a coordinated release.
 Rollback restores the previous SDK revision and database backup together;
 do not run the old SDK's schema repair against the upgraded database.
 
-#### Section control (since v2-35)
+#### Reading departure-dependent fields
 
-Every field contains `section_control` and `possibly_outdated` (booleans). Fields maintained via section control always have exactly one section `default` (`sections: [{"id": "default", "name": "default"}]`, `value.default`) holding the content of the period that was valid when the response was generated. If no period with content is valid anymore, the last valid one is delivered and `possibly_outdated` is `true`.
+For an existing shop, apply the SDK database schema update (including
+`pmt2core_media_object_dynamic_sections`) before running the import. Regenerate
+custom media types when switching a field between an ordinary section and departure
+control, especially if a static section was also named `dynamic`.
+The next ordinary import refreshes objects containing seasonal or key-value data.
 
-The SDK keeps importing the content into `<var_name>_default` and stores the flags of controlled fields in `pmt2core_media_objects.section_control`:
+```php
+use Pressmind\ORM\Object\MediaObject;
 
-```json
-{"beschreibung": {"possibly_outdated": true}}
+$hotel = new MediaObject($id, false, departureDate: '2027-01-15');
+$content = $hotel->getDataForLanguage('de');
+if ($content !== null) {
+    $description = $content->beschreibung_dynamic;
+    $periods = $content->getDynamicSection('beschreibung_dynamic');
+    $summer = $content->getDynamicSection('beschreibung_dynamic', '2027-07-01');
+    $showUpdateNotice = $summer[0]['possibly_outdated'] ?? false;
+}
 ```
 
-Read them with `MediaObject::isSectionControlled('beschreibung')` and `MediaObject::isPossiblyOutdated('beschreibung')`. The resolution happens in pressmind at request time: after a period change, content and flag are only updated by the next import of the object (full import or save in pressmind).
+`getDynamicSection($field)` returns all periods in chronological order, including empty
+field values. Supplying a departure returns a list with at most one row, with both date
+boundaries inclusive. Before the first period and in a gap the list is empty. After the
+last closed period the result is its row with `possibly_outdated=true`. An open end
+stays valid indefinitely. Each row includes the language, both departure boundaries
+and the Webcore `value`. Key-value rows also include their `columns` definitions.
+
+The dated property returns just the selected Webcore value. Without a departure it
+returns `null`. Dates accept a calendar day in `YYYY-MM-DD` format or a
+`DateTimeInterface`. To look up another departure on the same object, use
+`$hotel->getDataForLanguage('de', $date)`. Each dated view keeps its own selection.
+The existing positional `skipCache` boolean still works. A date may also be supplied
+as the third positional argument or after `skipCache` as the fourth.
+
+For ordinary `key_value` fields, each `DATE` column is available in the SDK row
+as `datatype=date` and `value_string`. Existing source text is preserved.
+
+`MediaObject::isSectionControlled($varName)` also identifies imported controlled
+fields. For a dated object, `isPossiblyOutdated($varName, $language)` reports the
+same state as the selected row. For legacy v2-35 data the SDK continues reading
+the original `<var_name>_default` field and its stored `possibly_outdated` flag.
 
 #### Picture videos / Motion Clips (since v2-35)
 
@@ -198,7 +230,7 @@ Retrieves Media Objects matching a Powerfilter.
 
 ```bash
 curl -X GET \
-  "https://webcore.pressmind.io/v2-35/rest/{API_KEY}/Text/getByFilterId?id_filter=42&cache=0" \
+  "https://webcore.pressmind.io/v2-36/rest/{API_KEY}/Text/getByFilterId?id_filter=42&cache=0" \
   -H "Content-Type: application/json; charset=utf-8" \
   -u "{API_USER}:{API_PASSWORD}"
 ```
@@ -220,7 +252,7 @@ Retrieves all category trees or specific categories by ID.
 
 ```bash
 curl -X GET \
-  "https://webcore.pressmind.io/v2-35/rest/{API_KEY}/Category/all?cache=0" \
+  "https://webcore.pressmind.io/v2-36/rest/{API_KEY}/Category/all?cache=0" \
   -H "Content-Type: application/json; charset=utf-8" \
   -u "{API_USER}:{API_PASSWORD}"
 ```
@@ -244,7 +276,7 @@ Retrieves itinerary data for a Media Object.
 
 ```bash
 curl -X GET \
-  "https://webcore.pressmind.io/v2-35/rest/{API_KEY}/Itinerary/get?id_media_object=123456&cache=0" \
+  "https://webcore.pressmind.io/v2-36/rest/{API_KEY}/Itinerary/get?id_media_object=123456&cache=0" \
   -H "Content-Type: application/json; charset=utf-8" \
   -u "{API_USER}:{API_PASSWORD}"
 ```
@@ -268,7 +300,7 @@ Retrieves starting point options by ID(s).
 
 ```bash
 curl -X GET \
-  "https://webcore.pressmind.io/v2-35/rest/{API_KEY}/StartingPoint/getById?ids[]=1&ids[]=2&cache=0" \
+  "https://webcore.pressmind.io/v2-36/rest/{API_KEY}/StartingPoint/getById?ids[]=1&ids[]=2&cache=0" \
   -H "Content-Type: application/json; charset=utf-8" \
   -u "{API_USER}:{API_PASSWORD}"
 ```
@@ -290,7 +322,7 @@ Searches for early bird discount configurations.
 
 ```bash
 curl -X GET \
-  "https://webcore.pressmind.io/v2-35/rest/{API_KEY}/EarlyBird/search?cache=0" \
+  "https://webcore.pressmind.io/v2-36/rest/{API_KEY}/EarlyBird/search?cache=0" \
   -H "Content-Type: application/json; charset=utf-8" \
   -u "{API_USER}:{API_PASSWORD}"
 ```
@@ -309,7 +341,7 @@ Searches for filter definitions (Powerfilters, DataViews).
 
 ```bash
 curl -X GET \
-  "https://webcore.pressmind.io/v2-35/rest/{API_KEY}/Filter/search?cache=0" \
+  "https://webcore.pressmind.io/v2-36/rest/{API_KEY}/Filter/search?cache=0" \
   -H "Content-Type: application/json; charset=utf-8" \
   -u "{API_USER}:{API_PASSWORD}"
 ```
@@ -330,7 +362,7 @@ Since v2-33, a port may contain `coordinates` as `{ "lat": 53.5439, "lng": 9.966
 
 ```bash
 curl -X GET \
-  "https://webcore.pressmind.io/v2-35/rest/{API_KEY}/Ports/getAll?cache=0" \
+  "https://webcore.pressmind.io/v2-36/rest/{API_KEY}/Ports/getAll?cache=0" \
   -H "Content-Type: application/json; charset=utf-8" \
   -u "{API_USER}:{API_PASSWORD}"
 ```
@@ -349,7 +381,7 @@ Searches for brand definitions.
 
 ```bash
 curl -X GET \
-  "https://webcore.pressmind.io/v2-35/rest/{API_KEY}/Brand/search?cache=0" \
+  "https://webcore.pressmind.io/v2-36/rest/{API_KEY}/Brand/search?cache=0" \
   -H "Content-Type: application/json; charset=utf-8" \
   -u "{API_USER}:{API_PASSWORD}"
 ```
@@ -368,7 +400,7 @@ Searches for season definitions.
 
 ```bash
 curl -X GET \
-  "https://webcore.pressmind.io/v2-35/rest/{API_KEY}/Saison/search?cache=0" \
+  "https://webcore.pressmind.io/v2-36/rest/{API_KEY}/Saison/search?cache=0" \
   -H "Content-Type: application/json; charset=utf-8" \
   -u "{API_USER}:{API_PASSWORD}"
 ```

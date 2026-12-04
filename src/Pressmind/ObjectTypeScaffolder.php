@@ -107,6 +107,11 @@ class ObjectTypeScaffolder
         unset($this->_object_definition->fields[2]);
 
         foreach($this->_object_definition->fields as $field_definition) {
+            $departure = self::departureFieldDefinition($field_definition);
+            if ($departure !== null) {
+                $definition_fields[$departure[0]] = $departure;
+                continue;
+            }
             if(isset($field_definition->sections) && is_array($field_definition->sections)) {
                 foreach($field_definition->sections as $section) {
                     $section_name = $section->name;
@@ -142,6 +147,16 @@ class ObjectTypeScaffolder
         foreach ($this->_errors as $error) {
             Writer::write($error, Writer::OUTPUT_FILE, 'scaffolder', Writer::TYPE_ERROR);
         }
+    }
+
+    /** Earlier Webcore versions describe a controlled field as a resolved "default" section. */
+    public static function departureFieldDefinition(object $field): ?array
+    {
+        if (($field->section_control ?? false) !== true || ($field->sections[0]->id ?? null) !== 'dynamic') {
+            return null;
+        }
+        $name = HelperFunctions::human_to_machine($field->var_name) . '_dynamic';
+        return [$name, $field->type, 'computed', $field->var_name];
     }
 
     /**
@@ -203,7 +218,10 @@ class ObjectTypeScaffolder
                     ]
                 ];
             }
-            if($definitionField[2] == 'relation') {
+            if ($definitionField[2] === 'computed' && isset($definitionField[3])) {
+                $property['dynamic_var_name'] = $definitionField[3];
+                $properties[] = ' * @property-read mixed $' . $definitionField[0];
+            } else if($definitionField[2] == 'relation') {
                 $property['relation'] = [
                     'type' => 'hasMany',
                     'class' => '\Pressmind\ORM\Object\MediaObject\DataType\\' . ucfirst($definitionField[1]),
@@ -290,6 +308,8 @@ class ObjectTypeScaffolder
                 } else {
                     $property_list .= "\n<dt>" . $property_name . "</dt>\n<dd>type: " . $property['relation']['class'] . "\n<br>value: \n\t" . '<?php foreach($' . strtolower(HelperFunctions::human_to_machine($this->_object_definition->name)) . '->' . $property_name . ' as $' . $property_name . "_item) {?>\n\t\t<pre>\n\t\t\t<?php print_r($" . $property_name . "_item->toStdClass());?>\n\t\t</pre>\n\t<?php }?>\n</dd>";
                 }
+            } else if (isset($property['dynamic_var_name'])) {
+                continue; // A departure is required to display the value in a template.
             } else if($property['type'] == 'datetime') {
                 $property_list .= "\n<dt>" . $property_name . "</dt>\n<dd>type: " . $property['type'] . "\n<br>value: " . '<?php if(!is_null($' . strtolower(HelperFunctions::human_to_machine($this->_object_definition->name)) . '->' . $property_name . ')) { echo $' . strtolower(HelperFunctions::human_to_machine($this->_object_definition->name)) . '->' . $property_name . "->format('Y-m-d h:i:s'); }?></dd>";
             } else {

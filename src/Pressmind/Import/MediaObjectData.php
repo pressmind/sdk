@@ -6,10 +6,12 @@ namespace Pressmind\Import;
 use Pressmind\Log\Writer;
 use Pressmind\ORM\Object\Attachment;
 use Pressmind\ORM\Object\AttachmentToMediaObject;
+use Pressmind\ORM\Object\MediaObject\DynamicSection;
 use Pressmind\ORM\Object\MediaType\Factory;
 use Exception;
 use Pressmind\HelperFunctions;
 use Pressmind\Registry;
+use Pressmind\System\SchemaMigratedException;
 use Pressmind\System\SchemaMigrator;
 use stdClass;
 
@@ -45,6 +47,8 @@ class MediaObjectData extends AbstractImport implements ImportInterface
      */
     private $_config = null;
 
+    private bool $schemaPrepared = false;
+
     /**
      * MediaObjectData constructor.
      * @param stdClass $data
@@ -70,43 +74,72 @@ class MediaObjectData extends AbstractImport implements ImportInterface
      */
     public function import() {
 
+        $this->prepareSchema();
+        $db = Registry::getInstance()->get('db');
+        $ownTransaction = !$db->inTransaction();
+        if ($ownTransaction) {
+            $db->beginTransaction();
+        }
+        try {
+            $result = $this->importFields();
+            if ($ownTransaction) {
+                $db->commit();
+            }
+            return $result;
+        } catch (\Throwable $e) {
+            if ($ownTransaction) {
+                $db->rollback();
+            }
+            throw $e;
+        }
+    }
+
+    /** Schema migration can execute DDL, so run it before changing object data. */
+    public function prepareSchema(): void
+    {
+        if ($this->schemaPrepared || !is_array($this->_data->data ?? null)) {
+            return;
+        }
+        $migrationResult = SchemaMigrator::migrateIfNeeded(
+            $this->_data->id_media_objects_data_type,
+            $this->_data->data
+        );
+
+        if ($migrationResult['migrated']) {
+            $this->_log[] = $this->_getElapsedTimeAndHeap() . ' MediaObjectData::import(' . $this->_id_media_object . '): Schema migrated, added fields: ' .
+                implode(', ', array_keys($migrationResult['fields']));
+            throw new SchemaMigratedException((int) $this->_data->id_media_objects_data_type, $migrationResult['fields']);
+        }
+
+        if (!empty($migrationResult['obsolete_fields'])) {
+            $this->_log[] = $this->_getElapsedTimeAndHeap() . ' MediaObjectData::import(' . $this->_id_media_object . '): Obsolete fields detected: ' .
+                implode(', ', $migrationResult['obsolete_fields']);
+        }
+        $this->schemaPrepared = true;
+    }
+
+    private function importFields(): array
+    {
+        DynamicSection::clearAttachmentRelations($this->_id_media_object);
         $category_tree_ids = [];
         $conf = $this->_config;
         $default_language = $conf['data']['languages']['default'];
         $allowed_media_objects = array_keys($conf['data']['media_types']);
         $this->_log[] = $this->_getElapsedTimeAndHeap() . ' MediaObjectData::import(' . $this->_id_media_object . '): Importing media object data';
 
-        // Schema Migration: Check for new fields and migrate if configured
-        // This must happen BEFORE we try to import data, so DB columns exist
-        if (isset($this->_data->data) && is_array($this->_data->data)) {
-            try {
-                $migrationResult = SchemaMigrator::migrateIfNeeded(
-                    $this->_data->id_media_objects_data_type,
-                    $this->_data->data
-                );
-
-                if ($migrationResult['migrated']) {
-                    $this->_log[] = $this->_getElapsedTimeAndHeap() . ' MediaObjectData::import(' . $this->_id_media_object . '): Schema migrated, added fields: ' .
-                        implode(', ', array_keys($migrationResult['fields']));
-                    throw new SchemaMigratedException(
-                        (int)$this->_data->id_media_objects_data_type,
-                        $migrationResult['fields']
-                    );
-                }
-
-                if (!empty($migrationResult['obsolete_fields'])) {
-                    $this->_log[] = $this->_getElapsedTimeAndHeap() . ' MediaObjectData::import(' . $this->_id_media_object . '): Obsolete fields detected: ' .
-                        implode(', ', $migrationResult['obsolete_fields']);
-                }
-            } catch (Exception $e) {
-                // Re-throw schema exceptions to stop the import if mode is 'abort'
-                throw $e;
-            }
-        }
         $values = [];
+        $departureRows = [];
+        $departureLanguages = [];
         $linked_media_object_ids = [];
         $languages = [];
         foreach ($this->_data->data as $data_field) {
+            $isDeparture = DynamicSection::isDepartureRow($data_field);
+            if ($isDeparture && (!property_exists($data_field, 'valid_from_departure')
+                || !property_exists($data_field, 'valid_to_departure') || !property_exists($data_field, 'value')
+                || !is_array($data_field->sections ?? null) || count($data_field->sections) !== 1
+                || ($data_field->sections[0]->id ?? null) !== 'dynamic')) {
+                throw new \UnexpectedValueException('Incomplete departure row for field ' . $data_field->var_name);
+            }
             if (is_array($data_field->sections)) {
                 foreach ($data_field->sections as $section) {
                     $var_name = HelperFunctions::human_to_machine($data_field->var_name);
@@ -122,7 +155,7 @@ class MediaObjectData extends AbstractImport implements ImportInterface
 
                         if (!isset($values[$language])) $values[$language] = [];
                         $section_id = $section->id;
-                        $value = $this->extractSectionValue($data_field, $section_id);
+                        $value = $isDeparture ? $data_field->value : $this->extractSectionValue($data_field, $section_id);
                         $import_linked_objects = true;
                         if (!empty($conf['data']['disable_recursive_import'][$this->_data->id_media_objects_data_type]) && is_array($conf['data']['disable_recursive_import'][$this->_data->id_media_objects_data_type]) && in_array($column_name, $conf['data']['disable_recursive_import'][$this->_data->id_media_objects_data_type])) {
                             $this->_log[] = Writer::write('                               MediaObjectData::import(' . $this->_id_media_object . '): object_link "lazy" for field "' . $column_name . '" (data.disable_recursive_import). Linked IDs are still collected; import runs only when response hash changed.', Writer::OUTPUT_SCREEN, 'import', Writer::TYPE_INFO);
@@ -144,15 +177,33 @@ class MediaObjectData extends AbstractImport implements ImportInterface
                             $value = $this->_processAttachments(
                                 $data_field->attachments,
                                 $value,
-                                $var_name,
-                                $section_name,
-                                $language
+                                $isDeparture ? $data_field->var_name : $var_name,
+                                $isDeparture ? DynamicSection::attachmentSectionName($data_field) : $section_name,
+                                $language,
+                                !$isDeparture
                             );
                         }
 
                         $values[$language]['language'] = strtolower($language);
                         $values[$language]['id_media_object'] = $this->_id_media_object;
-                        $values[$language][$column_name] = $value;
+                        if ($isDeparture) {
+                            $columns = $data_field->type === 'repeated_form'
+                                ? $this->getRepeatedFormColumns($data_field, $data_field->columns ?? [])
+                                : ($data_field->columns ?? null);
+                            $departureRows[] = [
+                                'id_media_object' => $this->_id_media_object,
+                                'var_name' => $data_field->var_name,
+                                'section' => 'dynamic',
+                                'language' => $language,
+                                'valid_from_departure' => $data_field->valid_from_departure,
+                                'valid_to_departure' => $data_field->valid_to_departure,
+                                'value' => json_encode($value, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION),
+                                'field_columns' => $columns === null ? null : json_encode($columns, JSON_THROW_ON_ERROR),
+                            ];
+                            $departureLanguages[$language] = true;
+                        } else {
+                            $values[$language][$column_name] = $value;
+                        }
                         $languages[] = strtolower($language);
                     }
                 }
@@ -169,9 +220,13 @@ class MediaObjectData extends AbstractImport implements ImportInterface
                 $this->_log[] = $this->_getElapsedTimeAndHeap() . ' Importer::_importMediaObjectData(' . $this->_id_media_object . '): Object ' . get_class($media_object_data) . ' created with ID: ' . $this->_id_media_object;
                 unset($media_object_data);
             } catch (Exception $e) {
+                if (isset($departureLanguages[$language])) {
+                    throw $e;
+                }
                 $this->_log[] = $e->getMessage();
             }
         }
+        DynamicSection::replaceForMediaObject($this->_id_media_object, $departureRows);
         unset($values);
         $this->_log[] = $this->_getElapsedTimeAndHeap() . ' Importer::_importMediaObjectData(' . $this->_id_media_object . '): Heap cleaned up';
 
@@ -272,7 +327,7 @@ class MediaObjectData extends AbstractImport implements ImportInterface
      * @param string $language Language code
      * @return string|null The modified HTML with rewritten URLs
      */
-    private function _processAttachments($attachments, $htmlValue, $varName, $sectionName, $language)
+    private function _processAttachments($attachments, $htmlValue, $varName, $sectionName, $language, $replaceRelations = true)
     {
         if (empty($attachments) || !is_string($htmlValue)) {
             return $htmlValue;
@@ -289,13 +344,9 @@ class MediaObjectData extends AbstractImport implements ImportInterface
         $attachmentsMap = [];
         $relationsToCreate = []; // Collect relations for batch insert
 
-        // Delete existing relations for this field/section/language
-        AttachmentToMediaObject::deleteByMediaObjectField(
-            $this->_id_media_object,
-            $varName,
-            $sectionName,
-            $language
-        );
+        if ($replaceRelations) {
+            AttachmentToMediaObject::deleteByMediaObjectField($this->_id_media_object, $varName, $sectionName, $language);
+        }
 
         foreach ($attachments as $attachmentData) {
             try {

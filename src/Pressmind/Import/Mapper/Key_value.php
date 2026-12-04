@@ -14,7 +14,7 @@ class Key_value implements MapperInterface
      * @param int $pIdMediaObject
      * @param string $pLanguage
      * @param string $pVarName
-     * @param stdClass $pObject
+     * @param array|null $pObject
      * @return array
      * @throws Exception
      */
@@ -43,12 +43,13 @@ class Key_value implements MapperInterface
                     $key_value_row_column->title = $tmp_column->name;
                     $key_value_row_column->var_name = $tmp_column->var_name;
                     switch($tmp_column->type) {
+                        case 'DATE':
                         case 'PLAINTEXT':
                         case 'DROPDOWN':
                         default:
                             $value_name = 'value_' . $key . '_string';
                             $key_value_row_column->value_string = isset($row->$value_name) ? $row->$value_name : null;
-                            $key_value_row_column->datatype = 'string';
+                            $key_value_row_column->datatype = $tmp_column->type === 'DATE' ? 'date' : 'string';
                             break;
                         case 'INTEGER':
                             $value_name = 'value_' . $key . '_int';
@@ -57,7 +58,11 @@ class Key_value implements MapperInterface
                             break;
                         case 'NUMBER':
                             $value_name = 'value_' . $key . '_decimal';
-                            $key_value_row_column->value_float = isset($row->$value_name) ? $row->$value_name : null;
+                            $number = $row->$value_name ?? null;
+                            if (is_string($number) && preg_match('/^[+-]?\d+,\d+$/D', $number)) {
+                                $number = str_replace(',', '.', $number);
+                            }
+                            $key_value_row_column->value_float = $number;
                             $key_value_row_column->datatype = 'float';
                             break;
                     }

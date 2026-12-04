@@ -92,9 +92,10 @@ class MediaObject extends AbstractImport
             if (!is_object($field) || ($field->section_control ?? false) !== true || empty($field->var_name)) {
                 continue;
             }
-            $result[HelperFunctions::human_to_machine($field->var_name)] = [
-                'possibly_outdated' => ($field->possibly_outdated ?? false) === true,
-            ];
+            $result[HelperFunctions::human_to_machine($field->var_name)] =
+                \Pressmind\ORM\Object\MediaObject\DynamicSection::isDepartureRow($field)
+                    ? ['departure' => true]
+                    : ['possibly_outdated' => ($field->possibly_outdated ?? false) === true];
         }
         return $result === [] ? null : $result;
     }

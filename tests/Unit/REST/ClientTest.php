@@ -47,11 +47,11 @@ class ClientTest extends AbstractTestCase
         $client = new class() extends Client {
             protected function executeRequest($ch, $url): array
             {
-                return ['body' => '{"from":"config"}', 'http_code' => 200];
+                return ['body' => json_encode(['url' => $url]), 'http_code' => 200];
             }
         };
         $result = $client->sendRequest('Test', 'test', []);
-        $this->assertSame('config', $result->from);
+        $this->assertStringStartsWith('https://webcore.pressmind.io/v2-36/rest/cfg-key/Test/test?', $result->url);
     }
 
     public function testSendRequestAddsCacheZeroToParams(): void
@@ -110,7 +110,7 @@ class ClientTest extends AbstractTestCase
 
     public function testExpectedSnapshotApiVersionConstant(): void
     {
-        $this->assertSame('v2-35', Client::WEBCORE_API_VERSION);
+        $this->assertSame('v2-36', Client::WEBCORE_API_VERSION);
     }
 
     /** @param string|false $body */

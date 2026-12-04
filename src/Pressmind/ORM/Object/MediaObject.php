@@ -79,6 +79,27 @@ use stdClass;
  */
 class MediaObject extends AbstractObject
 {
+    private ?string $departureDate = null;
+
+    /**
+     * The third argument also accepts a departure date for template callers.
+     * Keep the original skipCache argument for indexers and existing integrations.
+     */
+    public function __construct($id = null, $readRelations = false, $skipCache = false, $departureDate = null)
+    {
+        if ($skipCache instanceof \DateTimeInterface || (is_string($skipCache) && preg_match('/^\d{4}-/', $skipCache))) {
+            if ($departureDate !== null) {
+                throw new \InvalidArgumentException('Departure date supplied twice.');
+            }
+            $departureDate = $skipCache;
+            $skipCache = false;
+        }
+        if ($departureDate !== null) {
+            $this->departureDate = AbstractMediaType::normalizeDepartureDate($departureDate);
+        }
+        parent::__construct($id, $readRelations, $skipCache);
+    }
+
     /**
      * @var Transport[]
      */
@@ -650,12 +671,24 @@ class MediaObject extends AbstractObject
      * @param null $language
      * @return AbstractMediaType
      */
-    public function getDataForLanguage($language = null) {
+    public function getDataForLanguage($language = null, $departureDate = null) {
         $config = Registry::getInstance()->get('config');
         if(is_null($language)) {
             $language = $config['data']['languages']['default'];
         }
-        return HelperFunctions::findObjectInArray($this->data, 'language', $language);
+        $data = HelperFunctions::findObjectInArray($this->data, 'language', $language);
+        if ($data === null && $language !== strtolower($language)) {
+            $data = HelperFunctions::findObjectInArray($this->data, 'language', strtolower($language));
+        }
+        $departureDate = $departureDate ?? $this->departureDate;
+        return $data instanceof AbstractMediaType && $departureDate !== null
+            ? $data->withDepartureDate($departureDate)
+            : $data;
+    }
+
+    public function getDataLanguage($language = null, $departureDate = null)
+    {
+        return $this->getDataForLanguage($language, $departureDate);
     }
 
     /**
@@ -674,9 +707,15 @@ class MediaObject extends AbstractObject
      * @param string $varName
      * @return bool
      */
-    public function isPossiblyOutdated(string $varName): bool
+    public function isPossiblyOutdated(string $varName, $language = null): bool
     {
         $state = $this->getSectionControlState($varName);
+        if (!empty($state['departure']) && $this->departureDate !== null) {
+            $data = $this->getDataForLanguage($language);
+            $field = HelperFunctions::human_to_machine($varName) . '_dynamic';
+            $rows = $data instanceof AbstractMediaType ? $data->getDynamicSection($field, $this->departureDate) : [];
+            return $rows[0]['possibly_outdated'] ?? false;
+        }
         return $state !== null && ($state['possibly_outdated'] ?? false) === true;
     }
 
@@ -710,7 +749,7 @@ class MediaObject extends AbstractObject
         $media_object = $this;
         $script_path = $config['view_scripts']['base_path'] . DIRECTORY_SEPARATOR . ucfirst($media_type_name) . '_' . ucfirst($template);
         $view = new View($script_path);
-        if($config['cache']['enabled'] && in_array('RENDERER', $config['cache']['types']) && $this->_use_cache) {
+        if($this->departureDate === null && $config['cache']['enabled'] && in_array('RENDERER', $config['cache']['types']) && $this->_use_cache) {
             $id = $this->getId();
             $key = $this->getDbTableName() . '_' . $id . '_' . $template;
             $cache_adapter = \Pressmind\Cache\Adapter\Factory::create(Registry::getInstance()->get('config')['cache']['adapter']['name']);
@@ -2385,7 +2424,26 @@ class MediaObject extends AbstractObject
         if (!empty($config['cache']['enabled'])) {
             $this->removeFromCache();
         }
-        parent::delete($deleteRelations);
+        $id = $this->getId();
+        $ownTransaction = !$this->_db->inTransaction();
+        if ($ownTransaction) {
+            $this->_db->beginTransaction();
+        }
+        try {
+            parent::delete($deleteRelations);
+            if ($id !== null) {
+                MediaObject\DynamicSection::clearAttachmentRelations($id);
+                MediaObject\DynamicSection::deleteForMediaObject($id);
+            }
+            if ($ownTransaction) {
+                $this->_db->commit();
+            }
+        } catch (\Throwable $e) {
+            if ($ownTransaction) {
+                $this->_db->rollback();
+            }
+            throw $e;
+        }
     }
 
     /**

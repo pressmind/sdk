@@ -783,7 +783,7 @@ class Import
         $import_error = false;
 
         if (is_array($response) && count($response) > 0) {
-            $newHash = hash('sha256', json_encode($response));
+            $newHash = self::mediaObjectResponseHash($response);
             $forceImport = ($this->_import_type === 'fullimport' || $force);
             if (!$forceImport && !ImportHash::hasChanged((string) $id_media_object, 'media_object', $newHash)) {
                 $this->_log[] = Writer::write($this->_getElapsedTimeAndHeap() . ' Importer::importMediaObject(' . $id_media_object . '): hash unchanged, skipping full import', Writer::OUTPUT_BOTH, 'import', Writer::TYPE_INFO);
@@ -870,6 +870,11 @@ class Import
 
             $this->_start_time = microtime(true);
             try {
+            $media_object_data_importer = null;
+            if (is_array($response[0]->data ?? null)) {
+                $media_object_data_importer = new MediaObjectData($response[0], $id_media_object, $this->_import_type, $import_linked_objects);
+                $media_object_data_importer->prepareSchema();
+            }
             $this->_db->beginTransaction();
             // Serialize writers for this object before InnoDB takes the import's read snapshot.
             // Keep the last successful hash until the import has completed.
@@ -1055,8 +1060,7 @@ class Import
                 }
             }
 
-            if (is_array($response[0]->data)) {
-                $media_object_data_importer = new MediaObjectData($response[0], $id_media_object, $this->_import_type, $import_linked_objects);
+            if ($media_object_data_importer !== null) {
                 $media_object_data_importer_result = $media_object_data_importer->import();
 
                 $linked_media_object_ids = $media_object_data_importer_result['linked_media_object_ids'];
@@ -1174,7 +1178,7 @@ class Import
                     Writer::TYPE_INFO
                 );
                 throw $e;
-            } catch (Exception $e) {
+            } catch (\Throwable $e) {
                 $this->_db->rollback();
                 $this->_log[] = Writer::write(
                     'TRANSACTION ROLLBACK for MediaObject ' . $id_media_object . ': ' . $e->getMessage()
@@ -1343,6 +1347,18 @@ class Import
 
         // Remove orphan attachments (attachments without any MediaObject reference)
         $this->_removeOrphanAttachments();
+    }
+
+    /** Reimport existing snapshots once when their local storage format changes. */
+    private static function mediaObjectResponseHash(array $response): string
+    {
+        $json = json_encode($response, JSON_THROW_ON_ERROR);
+        foreach ($response[0]->data ?? [] as $field) {
+            if (!empty($field->section_control) || ($field->type ?? null) === 'key_value') {
+                return hash('sha256', 'departure-sections-key-value-v1:' . $json);
+            }
+        }
+        return hash('sha256', $json);
     }
 
     /**

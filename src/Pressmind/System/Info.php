@@ -28,6 +28,7 @@ class Info
         '\Scheduler\Task',
         '\Scheduler\Task\Method',
         '\MediaObject',
+        '\MediaObject\DynamicSection',
         '\MediaObject\DataType\Categorytree',
         '\MediaObject\DataType\File',
         '\MediaObject\DataType\Icon',

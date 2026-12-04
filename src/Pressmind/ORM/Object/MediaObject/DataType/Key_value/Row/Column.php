@@ -157,4 +157,16 @@ class Column extends AbstractObject
             ],
         ]
     ];
+
+    protected function parsePropertyValue($name, $value, $direction = 'input')
+    {
+        // Webcore cell text is literal, including "0", "null" and empty legacy date values.
+        if ($name === 'value_string' && is_string($value)) {
+            return $value;
+        }
+        if (($name === 'value_integer' || $name === 'value_float') && ($value === null || $value === '')) {
+            return null;
+        }
+        return parent::parsePropertyValue($name, $value, $direction);
+    }
 }

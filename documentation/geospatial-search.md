@@ -119,7 +119,7 @@ Geo-Abfragen umgehen den MongoDB-Ergebniscache bewusst. Der optionale direkte Op
 ## Update eines bestehenden Systems
 
 1. Vor der Aktivierung Datenbank sichern und statische SDK-Modelle mit dem vorhandenen Schema-Integrity-Workflow aktualisieren, im Travelshop etwa `php cli/integrity_check.php --static-only`. Die Erweiterungen betreffen `Map`, `Step` und `Geopoint`. Der dynamische MediaType-SchemaMigrator ersetzt diesen Schritt nicht. Weitere gemeldete Unterschiede separat prüfen.
-2. Standard-Webcore-Version ist jetzt `v2-35`. Explizit konfigurierte `rest.client.api_endpoint`-Werte separat prüfen; sie haben Vorrang vor dem Standard.
+2. Die Geo-Funktionen wurden mit Webcore `v2-35` eingeführt. Der aktuelle SDK-Standard ist `v2-36`. Ein explizit an den Konstruktor des REST-Clients übergebener Endpunkt hat Vorrang.
 3. Betroffene Medienobjekte vollständig erneut importieren. Ein bloßer MongoDB-Neuaufbau kann bislang nicht importierte GPX-Daten nicht nachträglich beschaffen. Ein eventuell hashbedingt übersprungener Import muss über den bestehenden projektspezifischen Reimportweg erneut ausgeführt werden.
 4. MongoDB-Indizes mit `php cli/index_mongo.php indexes` ergänzen und vorhandene Suchdokumente mit `php cli/index_mongo.php all` neu aufbauen. Einzelobjekt-Updates erstellen den Geo-Index ebenfalls und erneuern das Feld `geo`.
 5. OpenSearch-Mappings mit `php cli/index_opensearch.php create_index_templates` ergänzen. Vorhandene Indizes erhalten additive `putMapping`-Updates; inkompatible Feldtypen führen zum Abbruch. Der Befehl löscht keine alten Indizes. Bei Konflikten einen neuen Index mit geeignetem `index_prefix` aufbauen und den alten für den Rückbau behalten.
@@ -128,7 +128,7 @@ Geo-Abfragen umgehen den MongoDB-Ergebniscache bewusst. Der optionale direkte Op
 
 Dies sind Ausrollschritte; die SDK-Änderung allein führt keinen Import oder Datenbankumbau auf Kundensystemen aus. Für einen Rückbau der OpenSearch-Geosuche `query.geo.enabled` deaktivieren und den aktuellen MongoDB-Geoindex verwenden. Ein Rollback auf das vorherige SDK kann die zusätzlichen nullable Spalten/Tabelle zunächst bestehen lassen. Die zusätzlichen Geo-Felder im MongoDB-Index werden vom vorherigen SDK nicht verwendet; Suchcaches beim Rollback leeren.
 
-Die aufgezeichneten API-Snapshots der ImportIntegration-Suite müssen für `v2-35` neu aufgezeichnet werden. Die neuen Geo-Tests verwenden synthetische Daten und benötigen keine Kundenzugänge. Sie prüfen beide Reiseverlaufsarten, JSON-Erhalt, MySQL-Schemaerweiterung, große Tracks, Reimport/Löschung sowie reale MongoDB-Abfragen. Der Atlas-Lookup wird lokal getestet; ein echter Atlas-`$search`-Dienst und Live-Webcore-Objekte sind damit nicht verifiziert.
+Die aufgezeichneten API-Snapshots der ImportIntegration-Suite müssen zur verwendeten SDK-Version passen (aktuell `v2-36`). Die neuen Geo-Tests verwenden synthetische Daten und benötigen keine Kundenzugänge. Sie prüfen beide Reiseverlaufsarten, JSON-Erhalt, MySQL-Schemaerweiterung, große Tracks, Reimport/Löschung sowie reale MongoDB-Abfragen. Der Atlas-Lookup wird lokal getestet; ein echter Atlas-`$search`-Dienst und Live-Webcore-Objekte sind damit nicht verifiziert.
 
 ## Verifikation
 

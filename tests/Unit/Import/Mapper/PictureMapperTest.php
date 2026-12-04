@@ -152,10 +152,9 @@ class PictureMapperTest extends AbstractTestCase
         $this->assertNull($mapped->ai_disclosure);
     }
 
-    public function testMapAddsPictureSectionsWhenPresent(): void
+    private function pictureWithSection(): array
     {
-        $mapper = new Picture();
-        $input = [
+        return [
             (object) [
                 'id_media_object' => 101,
                 'caption' => '',
@@ -188,10 +187,28 @@ class PictureMapperTest extends AbstractTestCase
                 ],
             ],
         ];
-        $result = $mapper->map(42, 'de', 'gallery', $input);
+    }
+
+    public function testMapAddsPictureSectionsWhenPresent(): void
+    {
+        $result = (new Picture())->map(42, 'de', 'gallery', $this->pictureWithSection());
         $this->assertCount(1, $result);
         $this->assertCount(1, $result[0]->sections);
         $this->assertSame('section_a', $result[0]->sections[0]->section_name);
+        $this->assertSame('42_101_section_a_' . md5('https://example.com/section.jpg') . '.jpg', $result[0]->sections[0]->file_name);
+    }
+
+    public function testDocumentVersionChangesPictureAndSectionFileNames(): void
+    {
+        $mapper = new Picture();
+        $input = $this->pictureWithSection();
+        $input[0]->image->links->web->mime_type = 'image/png';
+        foreach ([2, '3', 3] as $version) {
+            $input[0]->image->document_version = $version;
+            $picture = $mapper->map(42, 'de', 'gallery', $input)[0];
+            $this->assertSame('42_101_v' . $version . '.png', $picture->file_name);
+            $this->assertSame('42_101_v' . $version . '_section_a_' . md5('https://example.com/section.jpg') . '.jpg', $picture->sections[0]->file_name);
+        }
     }
 
     public function testMapSkipsPictureSectionWithEmptyName(): void

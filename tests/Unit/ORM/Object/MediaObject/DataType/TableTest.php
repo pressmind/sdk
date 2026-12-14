@@ -141,4 +141,68 @@ class TableTest extends AbstractTestCase
 
         $this->assertStringContainsString('colspan="3"', $html);
     }
+
+    public function testCellStylesAreOptInForHeadersAndBodyCells(): void
+    {
+        $table = $this->createTableWithDbRows([
+            $this->createTableRow(1, 1, 'Prices', 1, 'header_1'),
+            $this->createTableRow(2, 1, 'Option', 3, '12345678-9ABC-4DEF-8123-456789ABCDEF'),
+            $this->createTableRow(3, 1, 'Details<br>per person'),
+        ]);
+
+        $this->assertSame(
+            '<table class="table"/><thead><tr><th>Prices</th></tr></thead><tbody>'
+            . '<tr><td colspan="3">Option</td></tr><tr><td>Details<br>per person</td></tr></tbody></table>',
+            $table->asHTML('table', true)
+        );
+
+        $html = $table->asHTML('table', true, false, false, true);
+        $this->assertStringContainsString('<table class="table"><thead>', $html);
+        $this->assertStringContainsString('<th class="pm-table-field-header_1">Prices</th>', $html);
+        $this->assertStringContainsString(
+            '<td colspan="3" class="pm-table-field-12345678-9ABC-4DEF-8123-456789ABCDEF">Option</td>',
+            $html
+        );
+        $this->assertStringContainsString('<td>Details<br>per person</td>', $html);
+    }
+
+    public function testCellStyleMapOnlyAppliesConfiguredClassesAndPreservesDimensions(): void
+    {
+        $table = $this->createTableWithDbRows([
+            $this->createTableRow(1, 1, 'Total', 1, 'amount', 120, 25),
+            $this->createTableRow(1, 2, '42', 1, 'other', 80, 25),
+        ]);
+
+        $html = $table->asHTML('', false, true, true, ['amount' => 'price text-end']);
+
+        $this->assertStringContainsString('<table><tbody>', $html);
+        $this->assertStringContainsString('<td class="price text-end" style="width:120px;height:25px">Total</td>', $html);
+        $this->assertStringContainsString('<td style="width:80px;height:25px">42</td>', $html);
+    }
+
+    public function testAutomaticClassesIgnoreMissingAndUnsafeStyleIds(): void
+    {
+        $unstyled = $this->createTableRow(1, 1, 'Plain');
+        $unstyled->style = null;
+        $table = $this->createTableWithDbRows([
+            $unstyled,
+            $this->createTableRow(1, 2, 'Invalid', 1, 'name" title="other'),
+            $this->createTableRow(1, 3, 'Spaces', 1, 'one two'),
+            $this->createTableRow(1, 4, 'Numeric', 1, '42'),
+        ]);
+
+        $html = $table->asHTML('', false, false, false, true);
+
+        $this->assertStringContainsString('<td>Plain</td><td>Invalid</td><td>Spaces</td>', $html);
+        $this->assertStringContainsString('<td class="pm-table-field-42">Numeric</td>', $html);
+    }
+
+    public function testMappedClassesAreEscapedAsOneHtmlAttribute(): void
+    {
+        $table = $this->createTableWithDbRows([$this->createTableRow(1, 1, 'Price', 1, 'price')]);
+
+        $html = $table->asHTML('', false, false, false, ['price' => 'a&b" title="x']);
+
+        $this->assertStringContainsString('<td class="a&amp;b&quot; title=&quot;x">Price</td>', $html);
+    }
 }

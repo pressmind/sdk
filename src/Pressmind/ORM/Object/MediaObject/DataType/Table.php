@@ -150,11 +150,14 @@ class Table extends AbstractObject
     /**
      * @param string $table_class
      * @param bool $fst_row_is_thead
-     * @param false $use_width
-     * @param false $use_height
-     * @return string
+     * @param bool $use_width
+     * @param bool $use_height
+     * @param bool|array<string, string> $cell_style_classes false keeps the original markup.
+     *        true adds pm-table-field-{id_style} to th and td. A map such as
+     *        ['style-id' => 'price text-end'] adds classes only for matching IDs.
+     * @return string|null
      */
-    public function asHTML($table_class = 'table table-hover', $fst_row_is_thead = true, $use_width = false, $use_height = false){
+    public function asHTML($table_class = 'table table-hover', $fst_row_is_thead = true, $use_width = false, $use_height = false, bool|array $cell_style_classes = false){
         $rows = $this->get();
         if(empty($rows)){
             return null;
@@ -163,7 +166,9 @@ class Table extends AbstractObject
         if(!empty($table_class)){
             $html .= ' class="'.$table_class.'"';
         }
-        $html .= '/>';
+        // Keep legacy output byte-for-byte for callers that did not opt in.
+        $legacy = $cell_style_classes === false;
+        $html .= $legacy ? '/>' : '>';
         if($fst_row_is_thead){
             $html .= '<thead>';
         }else{
@@ -176,6 +181,12 @@ class Table extends AbstractObject
                 if(!empty($col->colspan) && $col->colspan != 1){
                     $html .= ' colspan="'.$col->colspan.'"';
                 }
+                if(!$legacy){
+                    $class = self::cellStyleClass($col->style ?? null, $cell_style_classes);
+                    if($class !== ''){
+                        $html .= ' class="'.htmlspecialchars($class, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'"';
+                    }
+                }
                 $styles = [];
                 if($use_width){
                     $styles[] = 'width:'.$col->width.'px';
@@ -184,7 +195,7 @@ class Table extends AbstractObject
                     $styles[] = 'height:' . $col->height . 'px';
                 }
                 if(!empty($styles)){
-                    $html .= ' style="'.implode(';', $styles);
+                    $html .= ' style="'.implode(';', $styles).($legacy ? '' : '"');
                 }
                 $html .= '>';
                 $html .= $col->text;
@@ -198,5 +209,17 @@ class Table extends AbstractObject
         $html .= '</tbody>';
         $html .= '</table>';
         return $html;
+    }
+
+    private static function cellStyleClass(?string $style, bool|array $classes): string
+    {
+        $style = trim($style ?? '');
+        if ($style === '') {
+            return '';
+        }
+        if ($classes === true) {
+            return preg_match('/\A[A-Za-z0-9_-]+\z/', $style) ? 'pm-table-field-' . $style : '';
+        }
+        return trim($classes[$style] ?? '');
     }
 }

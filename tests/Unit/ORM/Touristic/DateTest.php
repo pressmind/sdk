@@ -130,6 +130,27 @@ class DateTest extends AbstractTestCase
         $this->assertNull($linz[0]['way2']->seatplan_transport_code_ibe);
     }
 
+    /**
+     * validate() rebuilds Transport objects from the compressed ways;
+     * the helper field seatplan_transport_code_ibe is no Transport property and must not break the import validation.
+     */
+    public function testValidateAcceptsCompressedWaysWithSeatplan(): void
+    {
+        $group = 'Aufpreis AIRail ab/bis Linz und Flugtaxen ab/bis Wien';
+        $date = new Date(null, false);
+        $date->setId('date');
+        $date->departure = new \DateTime('2027-04-16');
+        $date->transports = [
+            $this->createGroupTransport('bus', 1, 'BUS', '293730', '2027-04-16 14:00', $group, true),
+            $this->createGroupTransport('return', 2, 'BUS', '293736', '2027-04-23 10:00', $group, false),
+        ];
+
+        $result = $date->validate();
+
+        $this->assertNotEmpty($result);
+        $this->assertStringContainsString('1 pairs found', $result[0]);
+    }
+
     private function createGroupTransport(string $id, int $way, string $type, string $code_ibe, string $from, string $group, bool $seatplan): Transport
     {
         $transport = new Transport(null, false);

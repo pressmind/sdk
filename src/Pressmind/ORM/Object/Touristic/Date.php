@@ -731,6 +731,24 @@ class Date extends AbstractObject
      * @param Transport $transport
      * @return void
      */
+    /**
+     * Rebuilds a Transport from a compressed way of getTransportPairs().
+     * Helper fields of the compressed way (e.g. seatplan_transport_code_ibe) are no Transport properties and are skipped.
+     * @param \stdClass $way
+     * @return Transport
+     */
+    private function _transportFromWay($way){
+        $transport = new Transport();
+        $known = new \stdClass();
+        foreach($way as $key => $value){
+            if($transport->hasProperty($key)){
+                $known->$key = $value;
+            }
+        }
+        $transport->fromStdClass($known);
+        return $transport;
+    }
+
     private function _takeFirstSeatplan($way, $transport){
         if(empty($transport->seatplan_required) || !empty($way->seatplan_transport_code_ibe)){
             return;
@@ -855,8 +873,7 @@ class Date extends AbstractObject
                 if(!empty($pair['way1'])){
                     $way1 = $pair['way1'];
                     if(!is_a($pair['way1'], Transport::class)){
-                        $way1 = new Transport();
-                        $way1->fromStdClass($pair['way1']);
+                        $way1 = $this->_transportFromWay($pair['way1']);
                     }
                     $result = array_merge($result, $way1->validate($prefix.'  '));
                 }else{
@@ -865,8 +882,7 @@ class Date extends AbstractObject
                 if(!empty($pair['way2'])){
                     $way2 = $pair['way2'];
                     if(!is_a($pair['way1'], Transport::class)){
-                        $way2 = new Transport();
-                        $way2->fromStdClass($pair['way2']);
+                        $way2 = $this->_transportFromWay($pair['way2']);
                     }
                     $result = array_merge($result, $way2->validate($prefix.'  '));
                 }else{

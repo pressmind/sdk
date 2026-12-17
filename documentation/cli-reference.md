@@ -291,6 +291,16 @@ The following commands are part of the SDK CLI and can be run via theme wrapper 
 
 ---
 
+### MCP Setup
+
+[MCP einrichten und testen](mcp-setup.md) beschreibt die Prüfung der Indexkonfiguration, die Freigabe einzelner Objekttypen, die Einrichtung des Webservers und die öffentlichen Tests.
+
+```bash
+vendor/bin/mcp-setup --check --application-path=/path/to/theme
+vendor/bin/mcp-setup --install --application-path=/path/to/theme --output=/private/new-release
+vendor/bin/mcp-setup --test --application-path=/path/to/theme
+```
+
 ### AI Catalog / ARD Discovery
 
 **Purpose:** Generates static AI discovery files for the public web root:

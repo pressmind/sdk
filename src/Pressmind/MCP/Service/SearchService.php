@@ -7,7 +7,9 @@ namespace Pressmind\MCP\Service;
 use InvalidArgumentException;
 use JsonException;
 use Pressmind\Registry;
+use Pressmind\Search\CheapestPrice;
 use Pressmind\Search\Embedding\QueryEmbedding;
+use Pressmind\Search\Condition\MongoDB\OfferState;
 use Pressmind\Search\OpenSearch;
 use Pressmind\Search\Query;
 use Pressmind\Search\Query\Filter;
@@ -44,6 +46,10 @@ class SearchService
     private array $categoryFields;
 
     private string $siteUrl;
+    private bool $useDateList;
+    private ?bool $bookableOnly;
+    private array $stateLabels;
+    private bool $preferHeadline;
 
     /**
      * @param  array<string, mixed>  $searchConfig  Flat config from ServerFactory options['search']
@@ -51,6 +57,10 @@ class SearchService
      */
     public function __construct(array $searchConfig = [], string $siteUrl = '')
     {
+        $this->bookableOnly = $searchConfig['profile_bookable_only'] ?? null;
+        $this->stateLabels = $this->bookableOnly === null ? [] : ProfilePrices::stateLabels($searchConfig['profile_state_labels'] ?? []);
+        $this->preferHeadline = ($searchConfig['profile_search_title'] ?? null) === 'headline';
+        $this->useDateList = ($searchConfig['results_with_date_range'] ?? 'departures') === 'departures';
         $this->siteUrl = rtrim($siteUrl, '/');
         $this->languageCode = isset($searchConfig['language_code']) && is_string($searchConfig['language_code']) ? $searchConfig['language_code'] : null;
         $this->touristicOrigin = isset($searchConfig['touristic_origin']) ? (int) $searchConfig['touristic_origin'] : 0;
@@ -362,7 +372,10 @@ class SearchService
         $filter->getFilters = false;
         $filter->returnFiltersOnly = false;
 
-        if (! empty($filter->request['pm-dr'])) {
+        if ($this->bookableOnly !== null) {
+            $filter->custom_conditions[] = new OfferState($this->bookableOnly);
+        }
+        if ($this->useDateList && ! empty($filter->request['pm-dr'])) {
             $filter->request['pm-o'] = $filter->request['pm-o'] ?? 'date_departure-asc';
             $filter->output = 'date_list';
         }
@@ -520,6 +533,9 @@ class SearchService
     private function mapItemToResult(array $item): array
     {
         $title = $item['name'] ?? $item['headline'] ?? '';
+        if ($this->preferHeadline && is_string($item['headline'] ?? null) && trim($item['headline']) !== '') {
+            $title = $item['headline'];
+        }
         $text = '';
         if (! empty($item['subline']) && is_string($item['subline'])) {
             $text = $item['subline'];
@@ -551,7 +567,7 @@ class SearchService
             $url = $this->siteUrl . '/' . ltrim($url, '/');
         }
 
-        return [
+        $result = [
             'id' => $id !== null ? (string) $id : '',
             'title' => is_string($title) ? $title : '',
             'text' => $text,
@@ -561,5 +577,15 @@ class SearchService
             'duration' => $duration,
             'departure_date' => $departure,
         ];
+        if ($this->bookableOnly !== null) {
+            $state = match ((int) ($item['cheapest_price']->state ?? 0)) {
+                100 => CheapestPrice::STATE_BOOKABLE,
+                200 => CheapestPrice::STATE_REQUEST,
+                default => null,
+            };
+            $result['state'] = $state;
+            $result['state_label'] = $this->stateLabels[$state] ?? null;
+        }
+        return $result;
     }
 }

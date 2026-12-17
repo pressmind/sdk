@@ -11,7 +11,7 @@
  *   php bin/mcp-server --application-path=/path/to/travelshop --transport=http --host=127.0.0.1 --port=8080
  *   PM_CONFIG=pm-config.php php bin/mcp-server --application-path=/path/to/travelshop
  *
- * HTTP (SSE): ChatGPT expects a public URL like https://host/mcp/sse (see php-mcp HttpServerTransport).
+ * HTTP: SSE by default. Profiles can additionally enable Streamable HTTP at the configured prefix.
  */
 
 declare(strict_types=1);
@@ -52,7 +52,7 @@ Pressmind Travel MCP server
 Options:
   --application-path=DIR   Directory containing pm-config.php (required)
   --pm-config=FILE           Config basename (default: PM_CONFIG env or pm-config.php)
-  --transport=stdio|http    Default: stdio
+  --transport=stdio|http    Default: stdio. HTTP uses mcp.transport for profile servers.
   --host=HOST               HTTP bind host (default: 127.0.0.1)
   --port=PORT               HTTP port (default: 8080)
   --mcp-prefix=PREFIX       URL prefix for /PREFIX/sse and /PREFIX/message (default: mcp)
@@ -98,6 +98,8 @@ if ($instructions !== null) {
 }
 $pmcConfig = \Pressmind\Registry::getInstance()->get('config');
 if (is_array($pmcConfig)) {
+    $factoryOptions['mcp'] = $pmcConfig['mcp'] ?? [];
+    $mcpPrefix = $opts['mcp-prefix'] ?? $factoryOptions['mcp']['mcp_prefix'] ?? 'mcp';
     $search = [];
     if (isset($pmcConfig['mcp']['search']) && is_array($pmcConfig['mcp']['search'])) {
         $search = $pmcConfig['mcp']['search'];
@@ -152,10 +154,21 @@ if (is_array($pmcConfig)) {
     }
 }
 
-$server = \Pressmind\MCP\ServerFactory::create($factoryOptions);
+try {
+    if (isset($factoryOptions['mcp']['transport'])) {
+        $factoryOptions['mcp']['site_url'] = $factoryOptions['site_url'] ?? '';
+        $factoryOptions['mcp']['mcp_prefix'] = $mcpPrefix;
+    }
+    $server = \Pressmind\MCP\ServerFactory::create($factoryOptions);
+} catch (Throwable $e) {
+    fwrite(STDERR, 'MCP configuration error: ' . $e->getMessage() . "\n");
+    exit(1);
+}
 
 if ($transport === 'http') {
-    $httpTransport = new \PhpMcp\Server\Transports\HttpServerTransport($host, $port, $mcpPrefix);
+    $httpTransport = isset($factoryOptions['mcp']['transport'])
+        ? new \Pressmind\MCP\ProfileHttpTransport($server, new \Pressmind\MCP\HttpEndpoints($factoryOptions['mcp']), $host, $port)
+        : new \PhpMcp\Server\Transports\HttpServerTransport($host, $port, $mcpPrefix);
     $server->listen($httpTransport);
 } else {
     $stdio = new \PhpMcp\Server\Transports\StdioServerTransport();

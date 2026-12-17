@@ -4,8 +4,7 @@ declare(strict_types=1);
 
 namespace Pressmind\CLI;
 
-use Pressmind\MCP\Discovery\AiCatalogGenerator;
-use Pressmind\MCP\Discovery\ServerCardGenerator;
+use Pressmind\MCP\Discovery\WebsiteDiscovery;
 
 class AiCatalogCommand extends AbstractCommand
 {
@@ -20,26 +19,32 @@ class AiCatalogCommand extends AbstractCommand
             $context = $this->resolveContext();
             $options = $this->buildGeneratorOptions($context);
 
-            $catalogGenerator = new AiCatalogGenerator();
-            $serverCardGenerator = new ServerCardGenerator();
-            $catalogJson = $catalogGenerator->toJson($catalogGenerator->build($options));
-            $serverCardJson = $serverCardGenerator->toJson($serverCardGenerator->build($options));
-
-            if ($this->hasOption('dry-run')) {
+            $discovery = new WebsiteDiscovery($options + ($context['config']['mcp'] ?? []));
+            $files = $discovery->files();
+            $agentmap = $discovery->agentmapUrl();
+            $dryRun = $this->hasOption('dry-run');
+            if ($dryRun) {
                 $this->output->info('Dry run: no files written.');
-                $this->output->writeln('AI Catalog: ' . $context['catalog_path'], null);
-                $this->output->writeln('MCP Server Card: ' . $context['server_card_path'], null);
-                $this->output->writeln('robots.txt: ' . $context['robots_path'], null);
-                return 0;
             }
-
-            $this->writeJsonFile($context['catalog_path'], $catalogJson);
-            $this->writeJsonFile($context['server_card_path'], $serverCardJson);
-            $this->ensureRobotsAgentmap($context['robots_path'], $options['site_url'] . '/.well-known/ai-catalog.json');
-
-            $this->output->success('AI Catalog written to ' . $context['catalog_path']);
-            $this->output->success('MCP Server Card written to ' . $context['server_card_path']);
-            $this->output->success('robots.txt Agentmap present in ' . $context['robots_path']);
+            foreach ($files as $relative => $contents) {
+                $path = $context['document_root'] . '/' . $relative;
+                if (in_array($relative, ['llms.txt', 'ai/index.html', 'ai/webmcp.js'], true) && is_file($path)
+                    && !str_contains((string) file_get_contents($path), '<!-- pressmind:discovery -->')) {
+                    throw new \RuntimeException('Existing site content at ' . $path . ' is not managed by the catalog generator.');
+                }
+                $this->output->writeln($path, null);
+            }
+            if ($agentmap !== null) {
+                $this->output->writeln('robots.txt: ' . $context['robots_path'], null);
+            }
+            if (!$dryRun) {
+                foreach ($files as $relative => $contents) {
+                    $this->writeFile($context['document_root'] . '/' . $relative, $contents);
+                }
+                if ($agentmap !== null) {
+                    $this->ensureRobotsAgentmap($context['robots_path'], $agentmap);
+                }
+            }
             return 0;
         } catch (\Throwable $e) {
             $this->output->error($e->getMessage());
@@ -75,7 +80,7 @@ Options:
 Writes:
   <document-root>/.well-known/ai-catalog.json
   <document-root>/.well-known/mcp/server-card.json
-  <document-root>/robots.txt
+  Optional via mcp.discovery: .well-known/ard.json, llms.txt, ai/index.html, robots.txt Agentmap
 
 HELP;
     }
@@ -120,8 +125,6 @@ HELP;
             'base_path' => $basePath,
             'document_root' => $documentRoot,
             'config' => $config,
-            'catalog_path' => $documentRoot . DIRECTORY_SEPARATOR . '.well-known' . DIRECTORY_SEPARATOR . 'ai-catalog.json',
-            'server_card_path' => $documentRoot . DIRECTORY_SEPARATOR . '.well-known' . DIRECTORY_SEPARATOR . 'mcp' . DIRECTORY_SEPARATOR . 'server-card.json',
             'robots_path' => $documentRoot . DIRECTORY_SEPARATOR . 'robots.txt',
         ];
     }
@@ -149,13 +152,14 @@ HELP;
             'site_url' => $siteUrl,
             'mcp_prefix' => $this->getStringOption('mcp-prefix', (string) ($mcp['mcp_prefix'] ?? 'mcp')),
             'server_name' => $this->getStringOption('server-name', (string) ($mcp['server_name'] ?? '')),
-            'server_title' => $this->getStringOption('server-title', (string) ($mcp['server_title'] ?? 'Pressmind Travel MCP')),
-            'description' => $this->getStringOption('description', (string) ($mcp['description'] ?? 'Search and retrieve Pressmind travel products via MCP.')),
+            'server_title' => $this->getStringOption('server-title', (string) ($mcp['server_title'] ?? '')),
+            'description' => $this->getStringOption('description', (string) ($mcp['description'] ?? (isset($mcp['object_types']) ? '' : 'Search and retrieve Pressmind travel products via MCP.'))),
+            'representative_queries' => $mcp['representative_queries'] ?? null,
             'version' => $this->getStringOption('version', (string) ($mcp['version'] ?? '1.0.0')),
             'documentation_url' => (string) ($mcp['documentation_url'] ?? ''),
             'icon_url' => (string) ($mcp['icon_url'] ?? ''),
             'instructions' => (string) ($mcp['instructions'] ?? ''),
-            'auth_required' => $this->hasOption('auth-required'),
+            'auth_required' => $this->hasOption('auth-required') || ($mcp['auth_required'] ?? false),
             'auth_schemes' => array_values(array_filter(array_map('trim', explode(',', $authSchemes)))),
         ];
     }
@@ -196,7 +200,7 @@ HELP;
         return array_replace_recursive($development, $environment);
     }
 
-    private function writeJsonFile(string $path, string $json): void
+    private function writeFile(string $path, string $contents): void
     {
         $dir = dirname($path);
         if (!is_dir($dir) && !mkdir($dir, 0775, true) && !is_dir($dir)) {
@@ -208,7 +212,7 @@ HELP;
             throw new \RuntimeException('Could not create temporary file in: ' . $dir);
         }
 
-        if (file_put_contents($tmp, $json) === false) {
+        if (file_put_contents($tmp, $contents) === false || !chmod($tmp, 0644)) {
             @unlink($tmp);
             throw new \RuntimeException('Could not write temporary file: ' . $tmp);
         }

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Pressmind\MCP\Discovery;
 
+use Pressmind\MCP\HttpEndpoints;
+
 class ServerCardGenerator
 {
     public const DEFAULT_PROTOCOL_VERSION = '2025-06-18';
@@ -28,7 +30,8 @@ class ServerCardGenerator
             $mcpPrefix = 'mcp';
         }
 
-        $serverName = $this->stringOption($options, 'server_name', $this->defaultServerName($siteUrl));
+        $profile = $this->toolMetadataProvider instanceof ProfileToolProvider;
+        $serverName = $this->stringOption($options, 'server_name', $profile ? 'pressmind-mcp' : $this->defaultServerName($siteUrl));
         $serverTitle = $this->stringOption($options, 'server_title', 'Pressmind Travel MCP');
         $version = $this->stringOption($options, 'version', '1.0.0');
 
@@ -53,6 +56,27 @@ class ServerCardGenerator
             'resources' => 'dynamic',
             'prompts' => 'dynamic',
         ];
+
+        if ($profile) {
+            // HTTP/SSE supplied by php-mcp/server 2.x.
+            $card['protocolVersion'] = '2024-11-05';
+            unset($card['resources'], $card['prompts']);
+        }
+        if (isset($options['transport'])) {
+            if (!$profile) {
+                throw new \InvalidArgumentException('Configurable transports require MCP profiles.');
+            }
+            $http = new HttpEndpoints($options);
+            $card['$schema'] = 'https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json';
+            $card['name'] = $card['serverInfo']['name'] = $http->name;
+            $card['title'] = $serverTitle;
+            $card['version'] = $version;
+            $card['remotes'] = $http->remotes();
+            if (!$http->sse) {
+                $card['protocolVersion'] = HttpEndpoints::VERSIONS[0];
+                $card['transport'] = ['type' => 'streamable-http', 'endpoint' => $card['remotes'][0]['url']];
+            }
+        }
 
         if (!empty($options['documentation_url'])) {
             $card['documentationUrl'] = (string) $options['documentation_url'];

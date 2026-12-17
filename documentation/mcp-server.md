@@ -1,5 +1,7 @@
 # MCP server — travel search and product data
 
+Für neue Installationen siehe [MCP einrichten, prüfen und zurücksetzen](mcp-setup.md). Der Assistent erzeugt einen deaktivierten Entwurf oder ein separates Bereitstellungsverzeichnis für freigegebene Profile.
+
 This document describes the **Model Context Protocol (MCP)** integration in the Pressmind SDK: architecture, configuration, CLI, HTTP transport, tools, and deployment. MCP lets AI clients (ChatGPT Apps, Claude Desktop, Cursor, custom agents) query travel data through the **same search stack as Travelshop** (`Query::getResult()` — MongoDB, OpenSearch/Atlas when configured, MySQL for product details).
 
 ---
@@ -28,7 +30,7 @@ This document describes the **Model Context Protocol (MCP)** integration in the 
 | Item | Description |
 |------|-------------|
 | **Namespace** | `Pressmind\MCP` |
-| **Transport** | Provided by `php-mcp/server`: **stdio** (local) or **HTTP + SSE** (remote). |
+| **Transport** | Local stdio, remote SSE and optional [Streamable HTTP](#profile-http-transports) for read-only profiles. |
 | **Auth** | Not implemented in the SDK. Local stdio needs no auth; remote HTTPS should use your reverse proxy / IdP (OAuth 2.1 for ChatGPT Apps). |
 | **Tools** | `search`, `semantic_search`, `fetch`, `get_categories`, `get_filter_options`, `get_calendar`, `get_cheapest_prices`, `get_touristic_options`, `get_starting_points` |
 
@@ -721,11 +723,11 @@ Public MCP servers should be **discoverable** by AI clients and registries witho
 
 | URL | Generated file | Purpose |
 |-----|----------------|---------|
-| `/.well-known/ai-catalog.json` | `<document-root>/.well-known/ai-catalog.json` | ARD v0.9 / AI Catalog manifest. Lists the Pressmind MCP server as an agentic resource. |
+| `/.well-known/ai-catalog.json` | `<document-root>/.well-known/ai-catalog.json` | ARD / AI Catalog manifest. Lists the Pressmind MCP server as an agentic resource. |
 | `/.well-known/mcp/server-card.json` | `<document-root>/.well-known/mcp/server-card.json` | MCP Server Card. Tells clients where the MCP endpoint is, which tools are available, and what the server does. |
 | `/robots.txt` | `<document-root>/robots.txt` | Adds an `Agentmap:` directive pointing crawlers to `/.well-known/ai-catalog.json`. Existing content is preserved and duplicate Agentmap lines are not added. |
 
-Generate both files after deployment or whenever MCP discovery metadata changes:
+These are the defaults. Generate the configured files after deployment or whenever public metadata changes.
 
 ```bash
 php vendor/bin/ai-catalog --application-path=/var/www/vhosts/example.com/development/wp-content/themes/travelshop
@@ -751,6 +753,35 @@ php vendor/bin/ai-catalog \
   --description="Search and book package holidays, city trips, and cruises."
 ```
 
+### Optional object type profiles in pm-config.php
+
+[Complete configuration example](examples/pm-config.mcp.php)
+
+Set `mcp.representative_queries` per installation to publish two to five distinct questions in the [ARD entry](https://github.com/ards-project/ard-spec/blob/main/spec/ard.md) as `representativeQueries`. Use the site's language, currency and public inventory. Check the examples against enabled tools and filters when changing profiles. Leave the key out to omit examples in profile mode. Rebuild the catalog with `bin/ai-catalog` after edits.
+
+Merge the example's `mcp` section into the target environment. Replace the example IDs, group keys and fields with those of the site's public search index. Use the same configuration for `bin/mcp-server` and `bin/ai-catalog`. To create the server in PHP pass `ServerFactory::create(['mcp' => $config['mcp']])`.
+
+- With neither `enabled` nor `object_types` set, the existing tools and discovery behavior remain available. Profiles require `enabled => true` and a list of explicitly enabled object types. Disabling the service prevents startup and catalog generation. Stop running processes and remove previously published documents separately.
+- Each numeric key in `object_types` is a media type ID. The public alias is the agent's `object_type`. Without it the configured default applies. A tool unavailable for the default type requires an explicit alias. The catalog and the runtime use the same schema.
+- `tools` controls access per type. The eight read tools in the example are supported. Standalone semantic search is excluded from profile mode. `filters` selects standard search arguments. `categories` maps arbitrary public names to indexed category fields. Only aliases are public. Keep category IDs as strings.
+- With `touristic` configured, the default occupancy is two. `bookable_only` defaults to true. False also includes offers on request. Stopped prices are excluded. Explicit date ranges count departures by default. Set `results_with_date_range` to `products` for one result per product. Omit `touristic` on editorial types to avoid requiring price data. `currency` and `locale` label responses. They do not convert prices or choose the index language. Use `search.language_code` for the index.
+- `search` returns the public index summary. `fetch` projects only the configured `fields` from the chosen language into a nested object. Scalar types are `string`, `text` (HTML removed), `integer`, `float`, `boolean`, `date` and `datetime`. Complex types are `picture` (optional `derivative`), `file`, `categorytree` and `objectlink`. Set `multiple` to true for lists. Link targets require a numeric `target` type with `fetch` enabled and a visible object in the same scope. Links return the alias and ID without expanding other objects.
+- Set `search_title` to `headline` to prefer the indexed public headline in search results. A blank headline falls back to the product name. The default is `name`. Map `fields.title` to the corresponding editorial field for details.
+- Set `touristic.itinerary_section` to the public section variable name to include `fields.itinerary_days` in `fetch`. Reserve that key for the generated list. Each entry contains inclusive `day_from` and `day_to` numbers starting at 1, plus plain-text `title` and `description`. Only base itinerary steps of type `course` or `course_port` in the configured language are included. A step spans one day per board record or one day if none exist. Missing text leaves a gap. Omit the option to disable itinerary loading.
+- Set `touristic.price_basis` per object type to clarify amounts in search, filters, calendars and prices. For example, `per_person` means the amount applies to one person at the requested occupancy. The default is `unspecified`. Touristic search results, calendar and price rows include the numeric `state` plus a `state_label` configurable via `touristic.state_labels` (3 = Bookable, 1 = On request). The search status applies to the displayed offer. Check the calendar or price rows for a specific departure. Use `id_option` within the departure and package to distinguish options sharing an `id_housing_package`.
+- Pictures expose the source caption as plain text in `caption`. Missing alt text and titles remain empty.
+- Regenerate both discovery documents and restart the server after profile changes. Publish the catalog as `application/ai-catalog+json` and advertise its URL with the HTTP `Link` relation `ai-catalog`. The catalog command writes files. Use the website adapter below or configure equivalent headers at the web server.
+
+Example tool calls for a site that defines the aliases `offer`, `region` and `place`. Replace the sample IDs with values from the previous responses.
+
+```json
+[
+  {"name":"get_categories","arguments":{"object_type":"offer","field_name":"region"}},
+  {"name":"search","arguments":{"object_type":"offer","categories":{"region":"r1"},"price_max":800}},
+  {"name":"fetch","arguments":{"object_type":"place","id":"1234"}}
+]
+```
+
 ### pm-config.php: `mcp.*` discovery metadata
 
 Shop-specific discovery metadata can live in **`pm-config.php`** under `mcp.*`. All keys are optional.
@@ -770,34 +801,63 @@ Shop-specific discovery metadata can live in **`pm-config.php`** under `mcp.*`. 
 
 The MCP server runtime settings (`site_url`, `ibe_url`) remain in **`pm-config.php`** under `mcp.*` (see [URL configuration](#url-configuration-site_url-ibe_url)).
 
-### llms.txt
+### Website integration
 
-`llms.txt` is not generated by `bin/ai-catalog`. It remains a separate AI visibility file for human- and machine-readable Markdown context about the travel shop.
+The [example](examples/pm-config.mcp.php) enables discovery explicitly. Use the public origin as `mcp.site_url`, including the scheme. Use `mcp_prefix` for nested routes such as `services/catalog`. Each installation owns its document root, public aliases, examples and origin. Only enable the tools and data that should be public.
 
-In Travelshop themes that ship a dynamic `llms.txt` endpoint, keep serving it through the existing theme mechanism, for example `/llms.txt` backed by `well-known/llms-txt.php` and theme rewrite rules. The ARD catalog and MCP Server Card describe callable agentic resources; `llms.txt` describes crawlable context and editorial guidance. Both mechanisms can exist side by side.
+| Under `mcp.discovery` | Default | Effect |
+|---|---|---|
+| `ai_catalog` | true | Generate `/.well-known/ai-catalog.json` |
+| `ard` | false | Generate `/.well-known/ard.json` from the same manifest |
+| `robots_agentmap` | true | Append one Agentmap for the primary enabled catalog, preserving existing crawler rules |
+| `http_headers`, `html_links` | false | Advertise enabled catalogs via the HTTP Link field or HTML link elements |
+| `json_ld` | false | Embed the public ARD entry with its JSON-LD context |
+| `llms_txt` | false | Generate a Markdown guide at `/llms.txt` |
+| `html_page` | false | Generate a linked HTML guide at `/ai/index.html` and use `/ai/` as the default documentation URL |
 
-### Web server headers
+Preview target paths with `php vendor/bin/ai-catalog --application-path=/path/to/app --dry-run`. Run again without `--dry-run` to publish. Catalog generation works offline. It writes the server card even when both catalog paths are disabled. The generator updates its own guides and refuses to replace unmarked guides. For a CMS with dynamic `llms.txt` or robots handling, switch the corresponding flags off and use the CMS routes. The generator leaves previously published files and Agentmap lines in place when a flag is turned off. Remove obsolete outputs during deployment, especially when disabling a service.
 
-Serve the generated files as public, cacheable JSON:
+Use the resolved environment configuration before sending response headers. The adapter has no CMS dependency. Cache the rendered strings per origin and configuration if needed.
 
-```text
-Content-Type: application/json; charset=utf-8
-Access-Control-Allow-Origin: *
-Cache-Control: public, max-age=3600
+```php
+use Pressmind\MCP\Discovery\WebsiteDiscovery;
+
+$mcp = $config['mcp'] ?? [];
+$head = '';
+if (($mcp['enabled'] ?? false) === true) {
+    $discovery = new WebsiteDiscovery($mcp);
+    $links = $discovery->linkHeader();
+    if ($links !== '') {
+        header('Link: ' . $links, false);
+    }
+    $head = $discovery->headHtml();
+}
 ```
 
-HTTPS is expected for production discovery endpoints. Local `http://127.0.0.1` URLs are acceptable for development only.
+Render `<?= $head ?>` inside the document head. A normal link to `/ai/` can also help visitors and clients that only read body text. Ensure the site serves static files before the CMS fallback. Serve both catalog paths as `application/ai-catalog+json`, the modern server card as `application/mcp-server-card+json`, the Markdown guide as UTF-8 text and the HTML guide as UTF-8 HTML. Enable HTTPS for public deployments. Publication provides discovery hints. Clients can still require explicit connection and permission.
+
+### Profile HTTP transports
+
+Without `mcp.transport`, HTTP keeps the existing SSE endpoints and card format. With the transport block, `sse` defaults to true and `streamable_http` to false. Enable at least one. The profile server and server card derive the same reverse-DNS name and endpoints. The card includes `remotes` and keeps the legacy `transport` and `tools` fields. Limit public metadata to a short site description and public examples.
+
+Start `php vendor/bin/mcp-server --application-path=/path/to/app --transport=http --host=127.0.0.1 --port=8080`. Forward the enabled routes to this listener, keeping paths and query strings intact. For the default prefix, forward POST `/mcp` for [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports). Forward GET `/mcp/sse` and POST `/mcp/message` for SSE. Disable proxy buffering on the SSE stream. Preserve Origin and MCP protocol headers. Configure any required authentication and rate limits at the gateway. Authentication metadata by itself does not restrict access.
+
+The stateless endpoint accepts one JSON-RPC message per POST for protocol versions `2025-11-25` and `2025-06-18`. It supports initialization, notifications, ping, tool listing and tool calls through the same read-only registry and schema validation as SSE. Responses are JSON. Accepted notifications return 202. GET returns 405. A supplied Origin must match the configured public origin. Test with an MCP client using `initialize`, `notifications/initialized`, `tools/list` and a permitted `tools/call`. Compare the tool names and schemas with the public card.
+
+### Experimental WebMCP
+
+Leave `mcp.webmcp.enabled` false unless the installation exposes public, read-only tools via same-origin Streamable HTTP. Enabling it generates `/ai/webmcp.js` and adds a deferred script tag to `headHtml()`. Serve it as JavaScript. The browser adapter uses [document.modelContext](https://developer.chrome.com/docs/modern-web-guidance/guides/webmcp/agentic-javascript-tools) when available, registers the server's advertised tools, and omits credentials. Browsers without the API skip registration. Test in a supporting browser before activating on a customer site.
 
 ### Additional discovery mechanisms
 
-Beyond the files shipped with the theme, consider these complementary steps:
+Optional measures depend on the target client and site policy.
 
 | Mechanism | Purpose | How |
 |-----------|---------|-----|
 | **MCP Registry** | Central directory at [modelcontextprotocol.io/registry](https://modelcontextprotocol.io/registry) | Publish `server.json` via `mcp-publisher` CLI |
 | **DNS TXT record** | Machine-level discovery ([IETF draft](https://www.ietf.org/archive/id/draft-serra-mcp-discovery-uri-02.txt)) | `_mcp.example.com. TXT "v=mcp1 url=https://example.com/mcp"` |
 | **Schema.org / JSON-LD** | Google AI Overviews, Bing Copilot | Add `TouristTrip`, `LodgingReservation` structured data to product pages |
-| **robots.txt crawler rules** | Allow AI crawlers | `bin/ai-catalog` adds `Agentmap`; also ensure `User-agent: *` does not block `/llms.txt` or `/.well-known/` |
+| **robots.txt crawler rules** | Manage crawler access | Keep staging restrictions. Review public indexing separately from Agentmap discovery. |
 
 ---
 

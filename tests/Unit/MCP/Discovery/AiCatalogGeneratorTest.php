@@ -38,6 +38,23 @@ class AiCatalogGeneratorTest extends AbstractTestCase
         $this->assertLessThanOrEqual(5, count($entry['representativeQueries']));
     }
 
+    public function testRepresentativeQueriesRequireTwoToFiveDistinctPublicQuestions(): void
+    {
+        $generator = new AiCatalogGenerator();
+        $options = ['site_url' => 'https://example.org'];
+        $queries = ['Where is the museum?', 'Find nearby parks', 'List gardens', 'Find playgrounds', 'Show cafés'];
+        $entry = $generator->build($options + ['representative_queries' => $queries])['entries'][0];
+        self::assertSame($queries, $entry['representativeQueries']);
+        foreach (['text', ['one'], ['a', '  a '], ['a', ' '], ['a', 2], ['a', 'b', 'c', 'd', 'e', 'f']] as $invalid) {
+            try {
+                $generator->build($options + ['representative_queries' => $invalid]);
+                self::fail('Invalid queries should fail before publishing.');
+            } catch (\InvalidArgumentException $exception) {
+                self::assertStringContainsString('representative_queries', $exception->getMessage());
+            }
+        }
+    }
+
     public function testJsonOutputKeepsUnicodeAndReadableUrls(): void
     {
         $generator = new AiCatalogGenerator(new ToolMetadataProvider());

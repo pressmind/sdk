@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Pressmind\MCP;
 
 use PhpMcp\Server\Defaults\BasicContainer;
+use PhpMcp\Server\Definitions\ToolDefinition;
+use Pressmind\MCP\Discovery\ProfileToolProvider;
+use Pressmind\MCP\Service\ProfileService;
 use PhpMcp\Server\Model\Capabilities;
 use PhpMcp\Server\Server;
 use Pressmind\MCP\Service\ProductService;
@@ -30,6 +33,7 @@ class ServerFactory
 
     /**
      * @param  array<string, mixed>  $options  Optional keys:
+     *   - mcp (array): optional object type profiles from pm-config.php
      *   - name (string): server name
      *   - version (string): server version
      *   - instructions (string): server capability text
@@ -58,6 +62,31 @@ class ServerFactory
         $ibeUrl = isset($options['ibe_url']) && is_string($options['ibe_url']) ? $options['ibe_url'] : '';
 
         $container = new BasicContainer();
+        $profiles = ObjectTypeProfiles::fromConfig($options['mcp'] ?? $options);
+        if ($profiles === null && isset($options['mcp']['transport'])) {
+            throw new \InvalidArgumentException('Configurable transports require MCP profiles.');
+        }
+        if ($profiles !== null) {
+            $config = $profiles->config;
+            $profileName = isset($config['transport']) ? (new HttpEndpoints($config))->name : ($config['server_name'] ?? 'pressmind-mcp');
+            $service = new ProfileService($profiles, $options['site_url'] ?? $config['site_url'] ?? '');
+            $container->set(ProfileTools::class, new ProfileTools($service));
+            $server = Server::make()
+                ->withServerInfo($options['name'] ?? $profileName, $options['version'] ?? $config['version'] ?? $version)
+                ->withCapabilities(Capabilities::forServer(
+                    toolsEnabled: true, resourcesEnabled: false, promptsEnabled: false,
+                    instructions: $instructions ?? $config['instructions'] ?? null
+                ))
+                ->withContainer($container)
+                ->build();
+            foreach ((new ProfileToolProvider($profiles))->getTools() as $tool) {
+                $server->getRegistry()->registerTool(new ToolDefinition(
+                    ProfileTools::class, $tool['name'], $tool['name'], $tool['description'], $tool['inputSchema']
+                ), true);
+            }
+            return $server;
+        }
+
         $container->set(SearchService::class, new SearchService($searchConfig, $siteUrl));
         $container->set(ProductService::class, new ProductService($siteUrl, $ibeUrl));
         $container->set(

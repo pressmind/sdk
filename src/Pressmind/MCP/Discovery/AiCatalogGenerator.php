@@ -24,7 +24,7 @@ class AiCatalogGenerator
         $serverTitle = $this->stringOption($options, 'server_title', 'Pressmind Travel MCP');
         $version = $this->stringOption($options, 'version', '1.0.0');
 
-        return [
+        $catalog = [
             'specVersion' => '1.0',
             'host' => [
                 'displayName' => $serverTitle,
@@ -39,16 +39,43 @@ class AiCatalogGenerator
                     'description' => (string) ($options['description'] ?? 'Search and retrieve Pressmind travel products via MCP.'),
                     'tags' => ['travel', 'tourism', 'booking', 'pressmind', 'mcp'],
                     'capabilities' => $this->capabilityNames(),
-                    'representativeQueries' => [
-                        'find package holidays for next month',
-                        'show travel products for a destination',
-                        'load prices and booking options for a trip',
-                    ],
                     'version' => $version,
                     'updatedAt' => gmdate('c'),
                 ],
             ],
         ];
+        if ($this->toolMetadataProvider instanceof ProfileToolProvider) {
+            $catalog['entries'][0]['tags'] = ['pressmind', 'mcp'];
+            if (isset($options['discovery']) || isset($options['transport'])) {
+                $catalog['entries'][0]['identifier'] = 'urn:air:' . $host . ':mcp:' . trim($options['mcp_prefix'] ?? 'mcp', '/');
+            }
+        }
+        if (isset($options['representative_queries'])) {
+            $catalog['entries'][0]['representativeQueries'] = $this->representativeQueries($options['representative_queries']);
+        } elseif (!($this->toolMetadataProvider instanceof ProfileToolProvider)) {
+            $catalog['entries'][0]['representativeQueries'] = [
+                'find package holidays for next month',
+                'show travel products for a destination',
+                'load prices and booking options for a trip',
+            ];
+        }
+        return $catalog;
+    }
+
+    private function representativeQueries(mixed $queries): array
+    {
+        $error = 'mcp.representative_queries must contain 2 to 5 distinct, non-empty strings.';
+        if (!is_array($queries) || count($queries) < 2 || count($queries) > 5 || array_values($queries) !== $queries) {
+            throw new \InvalidArgumentException($error);
+        }
+        $result = [];
+        foreach ($queries as $query) {
+            if (!is_string($query) || trim($query) === '' || in_array(trim($query), $result, true)) {
+                throw new \InvalidArgumentException($error);
+            }
+            $result[] = trim($query);
+        }
+        return $result;
     }
 
     /**

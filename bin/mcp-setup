@@ -1,0 +1,17 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+if (PHP_VERSION_ID < 80100) {
+    fwrite(STDERR, "MCP setup requires PHP 8.1 or later.\n");
+    exit(1);
+}
+foreach ([$_composer_autoload_path ?? __DIR__ . '/../../../autoload.php', __DIR__ . '/../vendor/autoload.php'] as $path) {
+    if (is_file($path)) {
+        require_once $path;
+        exit((new \Pressmind\CLI\McpSetupCommand())->run($argv));
+    }
+}
+fwrite(STDERR, "Autoloader not found. Run composer install in the SDK or project root.\n");
+exit(1);

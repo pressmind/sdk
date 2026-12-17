@@ -90,6 +90,110 @@ class AiCatalogCommandTest extends AbstractTestCase
         $this->assertStringContainsString('Agentmap: https://reisen.example.com/.well-known/ai-catalog.json', (string) file_get_contents($robotsPath));
     }
 
+    public function testProfileExampleProducesOnlyEnabledToolsAndAliases(): void
+    {
+        $config = require dirname(__DIR__, 3) . '/documentation/examples/pm-config.mcp.php';
+        $config['mcp']['object_types'][101]['enabled'] = false;
+        $config['mcp']['default_object_type'] = 202;
+        $config['mcp']['representative_queries'] = ['Welche Orte liegen am See?', 'Welche Orte haben ein Museum?'];
+        $this->writeConfig($this->appPath . '/pm-config.php', ['development' => $config]);
+        ob_start();
+        $exitCode = (new AiCatalogCommand())->run([
+            'ai-catalog', '--application-path=' . $this->appPath, '--document-root=' . $this->documentRoot,
+        ]);
+        $output = ob_get_clean();
+        self::assertSame(0, $exitCode, $output);
+        $root = $this->documentRoot . '/.well-known/';
+        $card = json_decode(file_get_contents($root . 'mcp/server-card.json'), true);
+        $catalog = json_decode(file_get_contents($root . 'ai-catalog.json'), true);
+        self::assertSame(['search', 'get_categories', 'fetch'], array_column($card['tools'], 'name'));
+        self::assertSame(array_column($card['tools'], 'name'), $catalog['entries'][0]['capabilities']);
+        self::assertSame($config['mcp']['representative_queries'], $catalog['entries'][0]['representativeQueries']);
+        self::assertArrayNotHasKey('representativeQueries', $card);
+        $fields = $card['tools'][0]['inputSchema']['properties'];
+        self::assertSame(['place'], $fields['object_type']['enum']);
+        self::assertSame(['region', 'facility'], array_keys($fields['categories']['properties']));
+        self::assertArrayNotHasKey('price_max', $fields);
+        self::assertStringNotContainsString('area_default', json_encode($card));
+    }
+
+    public function testWebsiteDiscoveryUsesOnlyPublicEditorialMetadata(): void
+    {
+        $config = require dirname(__DIR__, 3) . '/documentation/examples/pm-config.mcp.php';
+        $mcp = &$config['mcp'];
+        $mcp['object_types'][101]['enabled'] = false;
+        $mcp['default_object_type'] = 202;
+        $mcp['site_url'] = 'https://museum.example.org/';
+        $mcp['server_title'] = 'Arts & Crafts';
+        $mcp['description'] = 'Exhibits </script><script>alert(1)</script>';
+        $mcp['mcp_prefix'] = 'services/tools';
+        $mcp['representative_queries'] = ['Find galleries', 'Which museum has a café?'];
+        $mcp['search']['private'] = 'do-not-publish';
+        $mcp['discovery'] = array_fill_keys(['ai_catalog', 'ard', 'http_headers', 'html_links', 'json_ld', 'llms_txt', 'html_page', 'robots_agentmap'], true);
+        $mcp['transport'] = ['sse' => true, 'streamable_http' => true];
+        $this->writeConfig($this->appPath . '/pm-config.php', ['development' => $config]);
+        $root = $this->documentRoot;
+        file_put_contents($root . '/robots.txt', "User-agent: *\nDisallow: /\n");
+        $args = ['ai-catalog', '--application-path=' . $this->appPath, '--document-root=' . $root];
+        foreach ([true, false, false] as $dry) {
+            ob_start();
+            $code = (new AiCatalogCommand())->run($dry ? [...$args, '--dry-run'] : $args);
+            self::assertSame(0, $code, ob_get_clean());
+            if ($dry) {
+                self::assertFileDoesNotExist($root . '/ai/index.html');
+                self::assertFileDoesNotExist($root . '/llms.txt');
+            }
+        }
+        self::assertFileEquals($root . '/.well-known/ai-catalog.json', $root . '/.well-known/ard.json');
+        $html = file_get_contents($root . '/ai/index.html');
+        $text = file_get_contents($root . '/llms.txt');
+        $robots = file_get_contents($root . '/robots.txt');
+        self::assertStringContainsString('Disallow: /', $robots);
+        self::assertSame(1, substr_count($robots, 'Agentmap:'));
+        self::assertStringContainsString('Arts &amp; Crafts', $html);
+        self::assertStringNotContainsString('</script><script>', $html);
+        self::assertStringContainsString('application/ld+json', $html);
+        self::assertStringContainsString('rel="ard"', $html);
+        foreach ([$text, $html] as $doc) {
+            foreach (['do-not-publish', 'area_default', 'get_calendar', 'per_person', 'Thurgau'] as $private) {
+                self::assertStringNotContainsString($private, $doc);
+            }
+            foreach (['POST https://museum.example.org/services/tools', 'GET https://museum.example.org/services/tools/sse', 'get_categories', 'Find galleries', 'facility'] as $value) {
+                self::assertStringContainsString($value, $doc);
+            }
+        }
+    }
+
+    public function testExistingCustomerGuideIsNotOverwritten(): void
+    {
+        $config = require dirname(__DIR__, 3) . '/documentation/examples/pm-config.mcp.php';
+        $this->writeConfig($this->appPath . '/pm-config.php', ['development' => $config]);
+        file_put_contents($this->documentRoot . '/llms.txt', '# Editorial guide');
+        ob_start();
+        $code = (new AiCatalogCommand())->run([
+            'ai-catalog', '--application-path=' . $this->appPath, '--document-root=' . $this->documentRoot,
+        ]);
+        ob_end_clean();
+        self::assertSame(1, $code);
+        self::assertSame('# Editorial guide', file_get_contents($this->documentRoot . '/llms.txt'));
+        self::assertFileDoesNotExist($this->documentRoot . '/.well-known/ard.json');
+    }
+
+    public function testDisabledMcpDoesNotWriteDiscoveryOrRobots(): void
+    {
+        $this->writeConfig($this->appPath . '/pm-config.php', [
+            'development' => ['mcp' => ['enabled' => false, 'site_url' => 'https://example.org']],
+        ]);
+        ob_start();
+        $status = (new AiCatalogCommand())->run([
+            'ai-catalog', '--application-path=' . $this->appPath, '--document-root=' . $this->documentRoot,
+        ]);
+        ob_end_clean();
+        self::assertSame(1, $status);
+        self::assertDirectoryDoesNotExist($this->documentRoot . '/.well-known');
+        self::assertFileDoesNotExist($this->documentRoot . '/robots.txt');
+    }
+
     public function testAppendsAgentmapToExistingRobotsTxtWithoutRemovingContent(): void
     {
         $robotsPath = $this->documentRoot . '/robots.txt';

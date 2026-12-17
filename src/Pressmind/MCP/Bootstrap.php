@@ -71,6 +71,18 @@ class Bootstrap
         if (! defined('APPLICATION_PATH')) {
             define('APPLICATION_PATH', $applicationPath);
         }
+        // Picture and file URL resolution also needs these constants outside a web bootstrap.
+        if (isset($config['mcp']['object_types'])) {
+            if (!defined('BASE_PATH')) {
+                define('BASE_PATH', dirname(APPLICATION_PATH));
+            }
+            if (!defined('WEBSERVER_DOCUMENT_ROOT')) {
+                define('WEBSERVER_DOCUMENT_ROOT', strtr($config['server']['document_root'] ?? APPLICATION_PATH, [
+                    'BASE_PATH' => BASE_PATH, 'APPLICATION_PATH' => APPLICATION_PATH,
+                    'WEBSERVER_DOCUMENT_ROOT' => APPLICATION_PATH,
+                ]));
+            }
+        }
 
         $customAutoloader = $applicationPath . DIRECTORY_SEPARATOR . 'Custom' . DIRECTORY_SEPARATOR . 'Autoloader.php';
         if (is_file($customAutoloader)) {

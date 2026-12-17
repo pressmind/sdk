@@ -48,6 +48,7 @@
     "bin": [
         "bin/integrity-check",
         "bin/mcp-server",
+        "bin/mcp-setup",
         "bin/ai-catalog"
     ],
     "scripts": {

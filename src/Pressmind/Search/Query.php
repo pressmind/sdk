@@ -26,6 +26,35 @@ class Query
     private static $page_size = 10;
 
     /**
+     * Run one request in a long-lived process without reusing another request's
+     * cached results or leaving its search settings in the calling application.
+     * @internal
+     */
+    public static function isolated(callable $request)
+    {
+        $state = [
+            self::$_run_time_cache_full, self::$_run_time_cache_filter, self::$_run_time_cache_search,
+            self::$missingWebpFileCache, self::$validated_search_parameters, self::$page, self::$page_size,
+            self::$group_keys, self::$language_code, self::$agency_id_price_index, self::$touristic_origin,
+            self::$calendar_show_departures, self::$atlas_active, self::$atlas_definition,
+        ];
+        self::$_run_time_cache_full = self::$_run_time_cache_filter = self::$_run_time_cache_search = [];
+        self::$missingWebpFileCache = self::$validated_search_parameters = [];
+        self::$page = 1;
+        self::$page_size = 10;
+        try {
+            return $request();
+        } finally {
+            [
+                self::$_run_time_cache_full, self::$_run_time_cache_filter, self::$_run_time_cache_search,
+                self::$missingWebpFileCache, self::$validated_search_parameters, self::$page, self::$page_size,
+                self::$group_keys, self::$language_code, self::$agency_id_price_index, self::$touristic_origin,
+                self::$calendar_show_departures, self::$atlas_active, self::$atlas_definition,
+            ] = $state;
+        }
+    }
+
+    /**
      * @param Filter $QueryFilter
      * <code>
      * return ['total_result' => 100,

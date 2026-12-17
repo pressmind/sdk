@@ -100,6 +100,57 @@ class DepartureSectionImportTest extends AbstractTestCase
         ];
     }
 
+    public function testAnnualDatesUseLeapYearOnlyForStorage(): void
+    {
+        $db = $this->createMock(AdapterInterface::class);
+        $db->method('inTransaction')->willReturn(true);
+        $db->method('fetchOne')->willReturn(123);
+        $db->expects($this->once())->method('batchInsert')->willReturnCallback(function ($table, $columns, $rows) {
+            $this->assertSame([1, 1], array_column($rows, 'relative_date'));
+            $this->assertSame(['2000-11-01', '2000-03-01'], array_column($rows, 'valid_from_departure'));
+            $this->assertSame(['2000-02-29', '2000-10-31'], array_column($rows, 'valid_to_departure'));
+            return count($rows);
+        });
+        Registry::getInstance()->add('db', $db);
+        $winter = $this->field('de', '11-01', '02-29', 'Winter');
+        $summer = $this->field('de', '03-01', '10-31', 'Sommer');
+        $winter->relative_date = $summer->relative_date = true;
+        $this->import([$winter, $summer]);
+    }
+
+    public static function invalidAnnualDates(): array
+    {
+        return [
+            ['04-30', '10-31', true], ['01-11', '02-10', true], ['12-01', '03-31', true],
+            ['05-01', null, true], ['05-01', '09-31', true], ['2027-05-01', '2027-10-01', false],
+        ];
+    }
+
+    public function testLanguageCannotSwitchAnObjectToAnotherDateMode(): void
+    {
+        $db = $this->createMock(AdapterInterface::class);
+        $db->expects($this->never())->method('batchInsert');
+        Registry::getInstance()->add('db', $db);
+        $winter = $this->field('de', '11-01', '04-30', 'Winter');
+        $winter->relative_date = true;
+        $this->expectException(\UnexpectedValueException::class);
+        $this->import([$winter, $this->field('en', '2027-01-01', null, 'Winter')]);
+    }
+
+    #[DataProvider('invalidAnnualDates')]
+    public function testAnnualDatesRejectOverlapsMissingBoundsAndMixedModes($from, $to, $relative): void
+    {
+        $db = $this->createMock(AdapterInterface::class);
+        $db->expects($this->never())->method('batchInsert');
+        Registry::getInstance()->add('db', $db);
+        $winter = $this->field('de', '11-01', '04-30', 'Winter');
+        $winter->relative_date = true;
+        $other = $this->field('de', $from, $to, 'Other');
+        $other->relative_date = $relative;
+        $this->expectException(\UnexpectedValueException::class);
+        $this->import([$winter, $other]);
+    }
+
     #[DataProvider('invalidIntervals')]
     public function testInvalidIntervalsRollBackBeforeReplacingTheSnapshot($from, $to): void
     {

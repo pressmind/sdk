@@ -195,6 +195,7 @@ class MediaObjectData extends AbstractImport implements ImportInterface
                                 'var_name' => $data_field->var_name,
                                 'section' => 'dynamic',
                                 'language' => $language,
+                                'relative_date' => property_exists($data_field, 'relative_date') ? $data_field->relative_date : false,
                                 'valid_from_departure' => $data_field->valid_from_departure,
                                 'valid_to_departure' => $data_field->valid_to_departure,
                                 'value' => json_encode($value, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION),

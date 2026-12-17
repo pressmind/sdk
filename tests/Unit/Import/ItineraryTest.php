@@ -184,16 +184,16 @@ class ItineraryTest extends AbstractTestCase
                                 'filesize' => 123456,
                             ],
                         ],
-                        'text_media_objects' => [],
+                        'text_media_objects' => $this->textLinks(),
                     ],
                 ],
             ],
         ]);
         Registry::getInstance()->add('rest_client', $client);
 
-        $import = new Itinerary(869750);
-        $import->import();
+        $this->importWithExistingLinks(869750);
 
+        $this->assertLinkLabels($inserted);
         $this->assertSame('456', $inserted['pmt2core_itinerary_step_boards'][0]['distance']);
         $this->assertSame('Hafen,Anreise', $inserted['pmt2core_itinerary_step_sections'][0]['tags']);
         $this->assertSame('Hafen Bezeichnung', $inserted['pmt2core_itinerary_step_ports'][0]['description']);
@@ -278,7 +278,7 @@ class ItineraryTest extends AbstractTestCase
                                         'ai_disclosure' => 'generated',
                                     ],
                                 ],
-                                'text_media_objects' => [],
+                                'text_media_objects' => $this->textLinks(),
                             ],
                         ],
                     ],
@@ -287,14 +287,47 @@ class ItineraryTest extends AbstractTestCase
         ]);
         Registry::getInstance()->add('rest_client', $client);
 
-        $import = new Itinerary(3916225);
-        $import->import();
+        $import = $this->importWithExistingLinks(3916225);
 
+        $this->assertLinkLabels($inserted);
         $this->assertCount(0, $import->getErrors());
         $this->assertSame(1, $inserted['pmt2core_itinerary_step_document_media_objects'][0]['is_ai']);
         $this->assertSame('generated', $inserted['pmt2core_itinerary_step_document_media_objects'][0]['ai_disclosure']);
         $this->assertSame(53.5439, $inserted['pmt2core_itinerary_step_ports'][0]['lat']);
         $this->assertSame(9.9666, $inserted['pmt2core_itinerary_step_ports'][0]['lng']);
+    }
+
+    private function textLinks(): array
+    {
+        return [
+            (object) ['id_object_type' => 1, 'name' => 'Hotel', 'var_name' => 'hotel', 'media_objects' => [42, 43],
+                'objects' => [(object) ['id_media_objects' => '43', 'label' => 'Alternativhotel'],
+                    (object) ['id_media_objects' => 42, 'label' => 'Nur im Winter']]],
+            (object) ['id_object_type' => 2, 'name' => 'Legacy', 'var_name' => 'legacy', 'media_objects' => [42]],
+        ];
+    }
+
+    private function importWithExistingLinks(int $id): Itinerary
+    {
+        $config = Registry::getInstance()->get('config');
+        $config['data']['schema_migration']['mode'] = 'log_only';
+        Registry::getInstance()->add('config', $config);
+        $previous = $GLOBALS['_RUNTIME_IMPORTED_IDS'] ?? null;
+        $GLOBALS['_RUNTIME_IMPORTED_IDS'] = [42, 43];
+        try {
+            $import = new Itinerary($id);
+            $import->import();
+            return $import;
+        } finally {
+            $GLOBALS['_RUNTIME_IMPORTED_IDS'] = $previous;
+        }
+    }
+
+    private function assertLinkLabels(array $inserted): void
+    {
+        $links = $inserted['pmt2core_itinerary_step_text_media_objects'];
+        self::assertSame([42, 43, 42], array_map('intval', array_column($links, 'id_media_object')));
+        self::assertSame(['Nur im Winter', 'Alternativhotel', ''], array_column($links, 'label'));
     }
 
     public function testDatelessImportDeletesStaleItineraryImageFilesBeforeReplacingSteps(): void

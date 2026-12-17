@@ -7,7 +7,10 @@ use Pressmind\CLI\DatabaseIntegrityCheckCommand;
 use Pressmind\DB\IntegrityCheck\Mysql as IntegrityCheck;
 use Pressmind\DB\Scaffolder\Mysql as Scaffolder;
 use Pressmind\ORM\Object\AbstractObject;
+use Pressmind\ORM\Object\AttachmentToMediaObject;
+use Pressmind\ORM\Object\Itinerary\Step\TextMediaObject;
 use Pressmind\ORM\Object\MediaObject;
+use Pressmind\ORM\Object\MediaObject\DynamicSection;
 use Pressmind\ORM\Object\MediaObject\DataType\Picture;
 use Pressmind\Registry;
 use Pressmind\Tests\Integration\AbstractIntegrationTestCase;
@@ -220,18 +223,47 @@ class WebcoreV234SchemaIntegrationTest extends AbstractIntegrationTestCase
             }
         };
         (new Scaffolder($model))->run(true);
-        $this->db->execute('ALTER TABLE ' . self::MEDIA_OBJECT_TABLE . ' DROP COLUMN section_control');
+        $this->db->execute('ALTER TABLE ' . self::MEDIA_OBJECT_TABLE . ' DROP COLUMN section_control, DROP COLUMN departure_periods');
         $this->db->execute('INSERT INTO ' . self::MEDIA_OBJECT_TABLE . " (id, id_pool, id_object_type, id_client, id_brand, id_season, name, visibility, state, hidden) VALUES (990234, 1, 1, 1, 1, 1, 'Existing', 30, 50, 0)");
 
         $differences = (new IntegrityCheck($model))->check();
-        $this->assertSame(['section_control'], $this->createdColumns($differences));
+        $this->assertEqualsCanonicalizing(['section_control', 'departure_periods'], $this->createdColumns($differences));
 
         $this->applyStaticDifferences($model, $differences);
 
         $this->assertSame(true, (new IntegrityCheck($model))->check());
-        $stored = $this->db->fetchRow('SELECT name, section_control FROM ' . self::MEDIA_OBJECT_TABLE . ' WHERE id = 990234');
+        $stored = $this->db->fetchRow('SELECT name, section_control, departure_periods FROM ' . self::MEDIA_OBJECT_TABLE . ' WHERE id = 990234');
         $this->assertSame('Existing', $stored->name);
         $this->assertNull($stored->section_control);
+        $this->assertNull($stored->departure_periods);
+    }
+
+    public function testExistingSectionsAndItineraryLinksGainNullableWebcore237Columns(): void
+    {
+        $models = [
+            'relative_date' => new class extends DynamicSection {
+                public function __construct() {
+                    $this->_definitions['database']['table_name'] = '_test_v237_seasons';
+                    parent::__construct();
+                }
+            },
+            'label' => new class extends TextMediaObject {
+                public function __construct() {
+                    $this->_definitions['database']['table_name'] = '_test_v237_links';
+                    parent::__construct();
+                }
+            },
+        ];
+        foreach ($models as $column => $model) {
+            $table = $model->getDbTableName();
+            (new Scaffolder($model))->run(true);
+            $this->createdTables[] = $table;
+            $this->db->execute("ALTER TABLE $table DROP COLUMN $column");
+            $diff = (new IntegrityCheck($model))->check();
+            self::assertSame([$column], $this->createdColumns($diff));
+            $this->applyStaticDifferences($model, $diff);
+            self::assertTrue((new IntegrityCheck($model))->check());
+        }
     }
 
     public function testMediaObjectSectionControlRoundTrip(): void
@@ -248,6 +280,9 @@ class WebcoreV234SchemaIntegrationTest extends AbstractIntegrationTestCase
         [$controlledId, $plainId] = self::SECTION_CONTROL_IDS;
         $mo = $this->createSectionControlMediaObject($controlledId, 'SC-CODE', 'Section Control Product');
         $mo->section_control = ['beschreibung' => ['possibly_outdated' => true]];
+        $mo->departure_periods = [['id' => 'winter', 'name' => 'Winter', 'relative_date' => true,
+            'valid_from_departure' => '11-01', 'valid_to_departure' => '04-30',
+            'assignments' => [['id_tree' => '4431', 'items' => [['id' => 'catalog', 'code' => null, 'path' => ['Reisen', 'Winter']]]]]]];
         $mo->create();
         $plain = $this->createSectionControlMediaObject($plainId, 'SC-PLAIN', 'Plain Product');
         $plain->create();
@@ -255,9 +290,54 @@ class WebcoreV234SchemaIntegrationTest extends AbstractIntegrationTestCase
         $loaded = new MediaObject($controlledId, false);
         $this->assertSame(['beschreibung' => ['possibly_outdated' => true]], $loaded->section_control);
         $this->assertTrue($loaded->isPossiblyOutdated('beschreibung'));
+        $this->assertEquals($mo->departure_periods, $loaded->departure_periods);
+        $this->assertSame(['Reisen', 'Winter'], $loaded->getDeparturePeriod('2028-02-29')['assignments'][0]['items'][0]['path']);
+        $this->assertNull($loaded->getDeparturePeriod('2027-07-01'));
 
         $loadedPlain = new MediaObject($plainId, false);
         $this->assertNull($loadedPlain->section_control);
         $this->assertFalse($loadedPlain->isSectionControlled('beschreibung'));
+    }
+
+    public function testAnnualDepartureRowsKeepMonthAndDayAcrossDatabaseRoundTrip(): void
+    {
+        $this->ensureMediaObjectTables();
+        foreach ([new DynamicSection(), new AttachmentToMediaObject()] as $model) {
+            $table = $model->getDbTableName();
+            if (!$this->tableExists($table)) {
+                (new Scaffolder($model))->run();
+                $this->createdTables[] = $table;
+            }
+        }
+        $id = self::SECTION_CONTROL_IDS[0];
+        $this->db->execute("INSERT INTO pmt2core_media_objects (id, id_pool, id_object_type, id_client, id_brand, id_season, name, visibility, state, hidden) VALUES (?, 1, 1, 1, 1, 1, 'Winter', 30, 50, 0)", [$id]);
+        $row = ['id_media_object' => $id, 'language' => 'de', 'var_name' => 'hotel', 'section' => 'dynamic',
+            'relative_date' => true, 'valid_from_departure' => '11-01', 'valid_to_departure' => '02-29',
+            'value' => '"Winter"', 'field_columns' => null];
+        try {
+            DynamicSection::replaceForMediaObject($id, [$row]);
+            $stored = DynamicSection::getRows($id, 'de', 'hotel')[0];
+            self::assertTrue($stored['relative_date']);
+            self::assertSame('11-01', $stored['valid_from_departure']);
+            self::assertSame('02-29', $stored['valid_to_departure']);
+            self::assertSame('Winter', $stored['value']);
+            foreach ([DynamicSection::attachmentSectionName((object) $row), 'static'] as $name) {
+                $this->db->insert('pmt2core_attachment_to_media_object', ['id_attachment' => 999237,
+                    'id_media_object' => $id, 'var_name' => 'hotel', 'language' => 'de', 'section_name' => $name]);
+            }
+            DynamicSection::clearAttachmentRelations($id);
+            $links = $this->db->fetchAll('SELECT section_name FROM pmt2core_attachment_to_media_object WHERE id_media_object = ?', [$id]);
+            self::assertSame(['static'], array_column($links, 'section_name'));
+            unset($row['relative_date']);
+            $row['valid_from_departure'] = '2000-02-29';
+            $row['valid_to_departure'] = null;
+            DynamicSection::replaceForMediaObject($id, [$row]);
+            $fixed = DynamicSection::getRows($id, 'de', 'hotel')[0];
+            self::assertArrayNotHasKey('relative_date', $fixed);
+            self::assertSame('2000-02-29', $fixed['valid_from_departure']);
+        } finally {
+            $this->db->execute('DELETE FROM pmt2core_attachment_to_media_object WHERE id_media_object = ? AND id_attachment = ?', [$id, 999237]);
+            DynamicSection::deleteForMediaObject($id);
+        }
     }
 }

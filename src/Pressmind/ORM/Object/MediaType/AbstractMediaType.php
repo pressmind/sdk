@@ -56,25 +56,8 @@ class AbstractMediaType extends AbstractObject
         if ($date === null) {
             return $rows;
         }
-        $last = null;
-        foreach ($rows as $row) {
-            $from = $row['valid_from_departure'];
-            $to = $row['valid_to_departure'];
-            if ($from !== null && $date < $from) {
-                // A later season exists, so an earlier row cannot be an expired fallback.
-                return [];
-            }
-            if ($to === null || $date <= $to) {
-                $row['possibly_outdated'] = false;
-                return [$row];
-            }
-            $last = $row;
-        }
-        if ($last === null) {
-            return [];
-        }
-        $last['possibly_outdated'] = true;
-        return [$last];
+        $match = DynamicSection::selectForDeparture($rows, $date);
+        return $match === null ? [] : [$match];
     }
 
     /** Cache of existing table columns per table name (avoid repeated DESCRIBE) */

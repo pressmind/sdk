@@ -6,7 +6,7 @@ This documentation describes all external Pressmind Webcore API endpoints used b
 
 | Property | Value                                                |
 |----------|------------------------------------------------------|
-| **Base URL** | `https://webcore.pressmind.io/v2-36/rest/`           |
+| **Base URL** | `https://webcore.pressmind.io/v2-37/rest/`           |
 | **URL Format** | `{base_url}{api_key}/{controller}/{action}?{params}` |
 | **Authentication** | HTTP Basic Auth with `api_user` and `api_password`   |
 | **Content-Type** | `application/json; charset=utf-8`                    |
@@ -15,7 +15,7 @@ This documentation describes all external Pressmind Webcore API endpoints used b
 ### Example URL
 
 ```
-https://webcore.pressmind.io/v2-36/rest/abc123xyz/Text/getById?ids[]=123456&withDynamicData=1&cache=0
+https://webcore.pressmind.io/v2-37/rest/abc123xyz/Text/getById?ids[]=123456&withDynamicData=1&cache=0
 ```
 
 ## Configuration
@@ -48,7 +48,7 @@ Retrieves ObjectType schema definitions by ID(s).
 
 ```bash
 curl -X GET \
-  "https://webcore.pressmind.io/v2-36/rest/{API_KEY}/ObjectType/getById?ids[]=169&cache=0" \
+  "https://webcore.pressmind.io/v2-37/rest/{API_KEY}/ObjectType/getById?ids[]=169&cache=0" \
   -H "Content-Type: application/json; charset=utf-8" \
   -u "{API_USER}:{API_PASSWORD}"
 ```
@@ -67,7 +67,7 @@ Searches for Media Objects by various criteria.
 
 ```bash
 curl -X GET \
-  "https://webcore.pressmind.io/v2-36/rest/{API_KEY}/Text/search?id_object_type=169&cache=0" \
+  "https://webcore.pressmind.io/v2-37/rest/{API_KEY}/Text/search?id_object_type=169&cache=0" \
   -H "Content-Type: application/json; charset=utf-8" \
   -u "{API_USER}:{API_PASSWORD}"
 ```
@@ -89,7 +89,7 @@ Retrieves detailed Media Object data by ID(s).
 
 ```bash
 curl -X GET \
-  "https://webcore.pressmind.io/v2-36/rest/{API_KEY}/Text/getById?ids[]=123456&withDynamicData=1&cache=0" \
+  "https://webcore.pressmind.io/v2-37/rest/{API_KEY}/Text/getById?ids[]=123456&withDynamicData=1&cache=0" \
   -H "Content-Type: application/json; charset=utf-8" \
   -u "{API_USER}:{API_PASSWORD}"
 ```
@@ -163,6 +163,21 @@ The schema extension and changed HTML output require a coordinated release.
 Rollback restores the previous SDK revision and database backup together;
 do not run the old SDK's schema repair against the upgraded database.
 
+#### Webcore v2-37 upgrade
+
+Before the first import, run the SDK database integrity check and apply the three
+additive columns. Existing rows can keep null in each column.
+
+| Table | New column | Meaning |
+|---|---|---|
+| `pmt2core_media_objects` | `departure_periods` | Period IDs, names, date ranges and category assignments as JSON |
+| `pmt2core_media_object_dynamic_sections` | `relative_date` | Annual recurrence for a field value |
+| `pmt2core_itinerary_step_text_media_objects` | `label` | Text specific to this step and linked object |
+
+Refresh the affected objects and their itineraries after the schema update. Any
+explicitly configured API endpoint must also use v2-37 to receive the new fields.
+Recorded responses from earlier Webcore versions need a new snapshot for replay.
+
 #### Reading departure-dependent fields
 
 For an existing shop, apply the SDK database schema update (including
@@ -175,6 +190,9 @@ The next ordinary import refreshes objects containing seasonal or key-value data
 use Pressmind\ORM\Object\MediaObject;
 
 $hotel = new MediaObject($id, false, departureDate: '2027-01-15');
+$season = $hotel->getDeparturePeriod();
+$catalogs = $season['assignments'] ?? [];
+$allSeasons = $hotel->departure_periods;
 $content = $hotel->getDataForLanguage('de');
 if ($content !== null) {
     $description = $content->beschreibung_dynamic;
@@ -190,6 +208,18 @@ boundaries inclusive. Before the first period and in a gap the list is empty. Af
 last closed period the result is its row with `possibly_outdated=true`. An open end
 stays valid indefinitely. Each row includes the language, both departure boundaries
 and the Webcore `value`. Key-value rows also include their `columns` definitions.
+
+For annual periods, `relative_date` is true and both boundaries use `MM-DD`.
+Winter from `11-01` to `04-30` includes both November and January departures in
+every year. Annual periods have no expired fallback. Only a leap year has a
+departure on February 29. The year 2000 in the SDK's SQL date columns is an
+internal storage detail for annual rows. Fixed dates in 2000 stay unmodified.
+
+`getDeparturePeriod($date)` returns one period with its `assignments` and
+`possibly_outdated`, or null for a gap. Without an argument it uses the object's
+departure date, returning null if none is set. Each assignment retains the tree
+ID, name and item list, including item IDs, codes and paths. The original
+`departure_periods` property always contains the entire supplied list.
 
 The dated property returns just the selected Webcore value. Without a departure it
 returns `null`. Dates accept a calendar day in `YYYY-MM-DD` format or a
@@ -230,7 +260,7 @@ Retrieves Media Objects matching a Powerfilter.
 
 ```bash
 curl -X GET \
-  "https://webcore.pressmind.io/v2-36/rest/{API_KEY}/Text/getByFilterId?id_filter=42&cache=0" \
+  "https://webcore.pressmind.io/v2-37/rest/{API_KEY}/Text/getByFilterId?id_filter=42&cache=0" \
   -H "Content-Type: application/json; charset=utf-8" \
   -u "{API_USER}:{API_PASSWORD}"
 ```
@@ -252,7 +282,7 @@ Retrieves all category trees or specific categories by ID.
 
 ```bash
 curl -X GET \
-  "https://webcore.pressmind.io/v2-36/rest/{API_KEY}/Category/all?cache=0" \
+  "https://webcore.pressmind.io/v2-37/rest/{API_KEY}/Category/all?cache=0" \
   -H "Content-Type: application/json; charset=utf-8" \
   -u "{API_USER}:{API_PASSWORD}"
 ```
@@ -276,13 +306,19 @@ Retrieves itinerary data for a Media Object.
 
 ```bash
 curl -X GET \
-  "https://webcore.pressmind.io/v2-36/rest/{API_KEY}/Itinerary/get?id_media_object=123456&cache=0" \
+  "https://webcore.pressmind.io/v2-37/rest/{API_KEY}/Itinerary/get?id_media_object=123456&cache=0" \
   -H "Content-Type: application/json; charset=utf-8" \
   -u "{API_USER}:{API_PASSWORD}"
 ```
 
 **Parameters:**
 - `id_media_object` - Media Object ID
+
+Webcore v2-37 adds `objects` to each `text_media_objects` grid. The SDK keeps
+the order of `media_objects` and matches each label by `id_media_objects` in
+that grid. Use `$step->text_media_objects[0]->label` for the first link.
+This works for dateless steps and variant steps. Missing labels import as an
+empty string. Escape the label as plain text in HTML templates.
 
 Since v2-33, every itinerary port may include `coordinates` as `{ "lat": 53.5439, "lng": 9.9666 }` or `null`. The SDK normalizes the values into nullable `lat` / `lng` properties on `Itinerary\Step\Port` for both dated and dateless itineraries.
 
@@ -300,7 +336,7 @@ Retrieves starting point options by ID(s).
 
 ```bash
 curl -X GET \
-  "https://webcore.pressmind.io/v2-36/rest/{API_KEY}/StartingPoint/getById?ids[]=1&ids[]=2&cache=0" \
+  "https://webcore.pressmind.io/v2-37/rest/{API_KEY}/StartingPoint/getById?ids[]=1&ids[]=2&cache=0" \
   -H "Content-Type: application/json; charset=utf-8" \
   -u "{API_USER}:{API_PASSWORD}"
 ```
@@ -322,7 +358,7 @@ Searches for early bird discount configurations.
 
 ```bash
 curl -X GET \
-  "https://webcore.pressmind.io/v2-36/rest/{API_KEY}/EarlyBird/search?cache=0" \
+  "https://webcore.pressmind.io/v2-37/rest/{API_KEY}/EarlyBird/search?cache=0" \
   -H "Content-Type: application/json; charset=utf-8" \
   -u "{API_USER}:{API_PASSWORD}"
 ```
@@ -341,7 +377,7 @@ Searches for filter definitions (Powerfilters, DataViews).
 
 ```bash
 curl -X GET \
-  "https://webcore.pressmind.io/v2-36/rest/{API_KEY}/Filter/search?cache=0" \
+  "https://webcore.pressmind.io/v2-37/rest/{API_KEY}/Filter/search?cache=0" \
   -H "Content-Type: application/json; charset=utf-8" \
   -u "{API_USER}:{API_PASSWORD}"
 ```
@@ -362,7 +398,7 @@ Since v2-33, a port may contain `coordinates` as `{ "lat": 53.5439, "lng": 9.966
 
 ```bash
 curl -X GET \
-  "https://webcore.pressmind.io/v2-36/rest/{API_KEY}/Ports/getAll?cache=0" \
+  "https://webcore.pressmind.io/v2-37/rest/{API_KEY}/Ports/getAll?cache=0" \
   -H "Content-Type: application/json; charset=utf-8" \
   -u "{API_USER}:{API_PASSWORD}"
 ```
@@ -381,7 +417,7 @@ Searches for brand definitions.
 
 ```bash
 curl -X GET \
-  "https://webcore.pressmind.io/v2-36/rest/{API_KEY}/Brand/search?cache=0" \
+  "https://webcore.pressmind.io/v2-37/rest/{API_KEY}/Brand/search?cache=0" \
   -H "Content-Type: application/json; charset=utf-8" \
   -u "{API_USER}:{API_PASSWORD}"
 ```
@@ -400,7 +436,7 @@ Searches for season definitions.
 
 ```bash
 curl -X GET \
-  "https://webcore.pressmind.io/v2-36/rest/{API_KEY}/Saison/search?cache=0" \
+  "https://webcore.pressmind.io/v2-37/rest/{API_KEY}/Saison/search?cache=0" \
   -H "Content-Type: application/json; charset=utf-8" \
   -u "{API_USER}:{API_PASSWORD}"
 ```

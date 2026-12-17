@@ -47,6 +47,7 @@ class MediaObject extends AbstractImport
         $media_object->sales_position = $data->position;
         $media_object->recommendation_rate = $data->recommendation_rate;
         $media_object->section_control = self::extractSectionControl($data->data ?? null);
+        $media_object->departure_periods = self::extractDeparturePeriods($data->departure_periods ?? null);
         /*try {
             $old_media_object = new \Pressmind\ORM\Object\MediaObject();
             $old_media_object->read($data->id_media_object);
@@ -74,6 +75,17 @@ class MediaObject extends AbstractImport
         $this->_log[] = $this->_getElapsedTimeAndHeap() . ' Importer::importMediaObject(' . $media_object->getId() . '):  CheapestPriceSpeed table updated';
 
         return $media_object;
+    }
+
+    /** Keep the Webcore period IDs, names and the complete assignment trees, including paths. */
+    public static function extractDeparturePeriods(?array $periods): ?array
+    {
+        if ($periods === null) {
+            return null;
+        }
+        $periods = json_decode(json_encode($periods, JSON_THROW_ON_ERROR), true, 512, JSON_THROW_ON_ERROR);
+        \Pressmind\ORM\Object\MediaObject\DynamicSection::validateRanges($periods, 'departure_periods');
+        return $periods;
     }
 
     /**

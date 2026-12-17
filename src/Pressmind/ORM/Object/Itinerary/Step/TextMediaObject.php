@@ -20,10 +20,20 @@ use Pressmind\Registry;
  * @property integer $id_media_object
  * @property integer $id_object_type
  * @property string $var_name
+ * @property string|null $label
  * @property string $name
  */
 class TextMediaObject extends AbstractObject
 {
+    protected function parsePropertyValue($name, $value, $direction = 'input')
+    {
+        // Webcore uses an empty label for an unannotated link. "0" is also valid text.
+        if ($name === 'label' && is_string($value)) {
+            return $value;
+        }
+        return parent::parsePropertyValue($name, $value, $direction);
+    }
+
     protected $_definitions = [
         'class' => [
             'name' => self::class
@@ -112,6 +122,14 @@ class TextMediaObject extends AbstractObject
                         'params' => 255,
                     ]
                 ],
+                'filters' => null
+            ],
+            'label' => [
+                'title' => 'label',
+                'name' => 'label',
+                'type' => 'string',
+                'required' => false,
+                'validators' => null,
                 'filters' => null
             ],
             'name' => [

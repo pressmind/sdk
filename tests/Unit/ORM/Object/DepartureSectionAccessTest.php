@@ -12,10 +12,10 @@ use Pressmind\Tests\Unit\AbstractTestCase;
 
 class DepartureSectionAccessTest extends AbstractTestCase
 {
-    private function installPeriods(array $periods): void
+    private function installPeriods(array $periods, bool $relative = false): void
     {
         $db = $this->createMock(AdapterInterface::class);
-        $db->method('fetchAll')->willReturnCallback(function ($sql, $params) use ($periods) {
+        $db->method('fetchAll')->willReturnCallback(function ($sql, $params) use ($periods, $relative) {
             self::assertSame([12, 'de', 'beschreibung'], $params);
             $rows = [];
             foreach ($periods as [$from, $to, $value]) {
@@ -23,6 +23,7 @@ class DepartureSectionAccessTest extends AbstractTestCase
                     'var_name' => 'beschreibung', 'section' => 'dynamic', 'language' => 'de',
                     'valid_from_departure' => $from, 'valid_to_departure' => $to,
                     'value' => json_encode($value), 'field_columns' => null,
+                    'relative_date' => (int) $relative,
                 ];
             }
             return $rows;
@@ -79,10 +80,49 @@ class DepartureSectionAccessTest extends AbstractTestCase
         self::assertFalse($dated->getDynamicSection('beschreibung_dynamic', '2020-03-01')[0]['possibly_outdated']);
     }
 
+    public function testAnnualSeasonAndCatalogAlwaysAgreeAndDoNotExpire(): void
+    {
+        $this->installPeriods([['2000-05-02', '2000-10-31', 's'], ['2000-11-01', '2000-04-30', 'w']], true);
+        $content = $this->makeContent();
+        $hotel = new MediaObject(null, false, false, '2028-02-29');
+        $hotel->departure_periods = [
+            ['id' => 'w', 'relative_date' => true, 'valid_from_departure' => '11-01', 'valid_to_departure' => '04-30',
+                'assignments' => [['id_tree' => '12', 'items' => [['id' => 'catalog']]]]],
+            ['id' => 's', 'relative_date' => true, 'valid_from_departure' => '05-02', 'valid_to_departure' => '10-31', 'assignments' => []],
+        ];
+        self::assertSame('catalog', $hotel->getDeparturePeriod()['assignments'][0]['items'][0]['id']);
+        $all = $content->getDynamicSection('beschreibung_dynamic');
+        self::assertTrue($all[0]['relative_date']);
+        self::assertSame('04-30', $all[1]['valid_to_departure']);
+        foreach (['2026-11-01' => 'w', '2027-04-30' => 'w', '2028-02-29' => 'w', '2029-05-01' => null,
+            '2030-05-02' => 's', '2031-10-31' => 's', '2031-12-31' => 'w'] as $date => $expected) {
+            self::assertSame($expected, $hotel->getDeparturePeriod($date)['id'] ?? null);
+            self::assertSame($expected, $content->withDepartureDate($date)->beschreibung_dynamic);
+            $rows = $content->getDynamicSection('beschreibung_dynamic', $date);
+            self::assertSame($expected === null ? [] : [false], array_column($rows, 'possibly_outdated'));
+        }
+    }
+
     public function testInvalidCalendarDateIsRejected(): void
     {
         $this->expectException(InvalidArgumentException::class);
         new MediaObject(departureDate: '2027-02-29');
+    }
+
+    public function testFixedCatalogPeriodsCanBeUnsortedAndKeepTheLastClosedPeriod(): void
+    {
+        $hotel = new MediaObject();
+        $hotel->departure_periods = [
+            ['id' => 'summer', 'valid_from_departure' => '2027-05-02', 'valid_to_departure' => '2027-10-31'],
+            ['id' => 'winter', 'valid_from_departure' => null, 'valid_to_departure' => '2027-04-30'],
+        ];
+        self::assertNull($hotel->getDeparturePeriod());
+        self::assertSame('winter', $hotel->getDeparturePeriod('2027-04-30')['id']);
+        self::assertNull($hotel->getDeparturePeriod('2027-05-01'));
+        self::assertFalse($hotel->getDeparturePeriod('2027-10-31')['possibly_outdated']);
+        $expired = $hotel->getDeparturePeriod(new DateTimeImmutable('2027-11-01'));
+        self::assertSame('summer', $expired['id']);
+        self::assertTrue($expired['possibly_outdated']);
     }
 
     public function testNewFieldCanBeReadUsingLegacyGeneratedClass(): void

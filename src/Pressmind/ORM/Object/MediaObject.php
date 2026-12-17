@@ -60,6 +60,7 @@ use stdClass;
  * @property DateTime $different_season_to
  * @property float $recommendation_rate
  * @property array|null $section_control
+ * @property array|null $departure_periods
  * @property string $booking_type
  * @property string $booking_link
  * @property string $sales_priority
@@ -462,6 +463,14 @@ class MediaObject extends AbstractObject
                 'validators' => NULL,
                 'filters' => NULL,
             ],
+            'departure_periods' => [
+                'title' => 'departure_periods',
+                'name' => 'departure_periods',
+                'type' => 'json',
+                'required' => false,
+                'validators' => null,
+                'filters' => null,
+            ],
             'section_control' => [
                 'title' => 'section_control',
                 'name' => 'section_control',
@@ -684,6 +693,18 @@ class MediaObject extends AbstractObject
         return $data instanceof AbstractMediaType && $departureDate !== null
             ? $data->withDepartureDate($departureDate)
             : $data;
+    }
+
+    /** Return the matching Webcore period including its category assignments. */
+    public function getDeparturePeriod($departureDate = null): ?array
+    {
+        $date = $departureDate ?? $this->departureDate;
+        if ($date === null || empty($this->departure_periods)) {
+            return null;
+        }
+        return MediaObject\DynamicSection::selectForDeparture(
+            $this->departure_periods, AbstractMediaType::normalizeDepartureDate($date)
+        );
     }
 
     public function getDataLanguage($language = null, $departureDate = null)

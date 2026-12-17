@@ -16,6 +16,21 @@ class MediaObjectTest extends AbstractTestCase
         $this->assertCount(0, $import->getErrors());
     }
 
+    public function testExtractDeparturePeriodsRetainsCatalogMetadataAndClearsEmptySnapshots(): void
+    {
+        $period = ['id' => 'w', 'name' => 'Winter', 'relative_date' => true,
+            'valid_from_departure' => '11-01', 'valid_to_departure' => '04-30',
+            'assignments' => [['id_tree' => '4431', 'name' => 'Katalog', 'items' => [
+                ['id' => 'c1', 'name' => 'Nord', 'code' => null, 'path' => ['Europa', 'Nord']],
+            ]]]];
+        $response = json_decode(json_encode([$period]));
+        self::assertSame([$period], MediaObject::extractDeparturePeriods($response));
+        self::assertSame([], MediaObject::extractDeparturePeriods([]));
+        self::assertNull(MediaObject::extractDeparturePeriods(null));
+        $this->expectException(\UnexpectedValueException::class);
+        MediaObject::extractDeparturePeriods([$period, ['id' => 'other'] + $period]);
+    }
+
     public function testExtractSectionControlKeepsOnlyControlledFields(): void
     {
         $fields = [

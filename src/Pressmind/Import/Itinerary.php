@@ -93,24 +93,7 @@ class Itinerary extends AbstractImport implements ImportInterface
             $result->id_booking_package = $id_booking_package;
             unset($result->id_booking_packages);
             foreach ($result->steps as &$step) {
-                $new_text_objects = [];
-                if(isset($step->text_media_objects)) {
-                    $text_objects = $step->text_media_objects;
-                    $step->text_media_objects = [];
-                }
-                foreach ($text_objects as $text_object) {
-                    foreach ($text_object->media_objects as $text_media_object_id) {
-                        $new_text_object = new TextMediaObject();
-                        $new_text_object->id_media_object = $text_media_object_id;
-                        $new_text_object->id_object_type = $text_object->id_object_type;
-                        $new_text_object->var_name = $text_object->var_name;
-                        $new_text_object->name = $text_object->name;
-                        $new_text_objects[] = $new_text_object->toStdClass();
-                        $importer = new Import('mediaobject');
-                        $importer->importMediaObject($text_media_object_id, false);
-                    }
-                }
-                $step->text_media_objects = $new_text_objects;
+                $step->text_media_objects = $this->_mapTextMediaObjects($step->text_media_objects ?? []);
                 if(is_a($step->document_media_objects, 'stdClass')) {
                     $step->document_media_objects = [$step->document_media_objects];
                 }
@@ -153,24 +136,7 @@ class Itinerary extends AbstractImport implements ImportInterface
         $c = 0;
         foreach ($data as &$step) {
             $step->order = $c;
-            $new_text_objects = [];
-            if(isset($step->text_media_objects)) {
-                $text_objects = $step->text_media_objects;
-                $step->text_media_objects = [];
-            }
-            foreach ($text_objects as $text_object) {
-                foreach ($text_object->media_objects as $text_media_object_id) {
-                    $new_text_object = new TextMediaObject();
-                    $new_text_object->id_media_object = $text_media_object_id;
-                    $new_text_object->id_object_type = $text_object->id_object_type;
-                    $new_text_object->var_name = $text_object->var_name;
-                    $new_text_object->name = $text_object->name;
-                    $new_text_objects[] = $new_text_object->toStdClass();
-                    $importer = new Import('mediaobject');
-                    $importer->importMediaObject($text_media_object_id, false);
-                }
-            }
-            $step->text_media_objects = $new_text_objects;
+            $step->text_media_objects = $this->_mapTextMediaObjects($step->text_media_objects ?? []);
             if(is_a($step->document_media_objects, 'stdClass')) {
                 $step->document_media_objects = [$step->document_media_objects];
             }
@@ -210,6 +176,29 @@ class Itinerary extends AbstractImport implements ImportInterface
             $new_step->create();
             $c++;
         }
+    }
+
+    /** Keep the order of media_objects and scope each v2-37 label to its grid and step. */
+    private function _mapTextMediaObjects($groups): array
+    {
+        $links = [];
+        foreach ($groups as $group) {
+            $labels = [];
+            foreach ($group->objects ?? [] as $object) {
+                $labels[$object->id_media_objects] = $object->label ?? '';
+            }
+            foreach ($group->media_objects as $id) {
+                $link = new TextMediaObject();
+                $link->id_media_object = $id;
+                $link->id_object_type = $group->id_object_type;
+                $link->var_name = $group->var_name;
+                $link->name = $group->name;
+                $link->label = $labels[$id] ?? '';
+                $links[] = $link->toStdClass();
+                (new Import('mediaobject'))->importMediaObject($id, false);
+            }
+        }
+        return $links;
     }
 
     private function _mapSections($step)
